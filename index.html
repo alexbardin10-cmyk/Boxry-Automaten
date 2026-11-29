@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1">
+  <title>Boxry Automaten</title>
+  <meta name="description" content="Alle Boxry Snack- und Getränkeautomaten auf einer Karte. Standort, Sortiment und Preise.">
+  <meta name="theme-color" content="#ffffff">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Boxry">
+  <meta property="og:title" content="Boxry Automaten">
+  <meta property="og:description" content="Finde den nächsten Boxry Automaten. Be sporty. Be smart. Be Boxry.">
+  <meta property="og:image" content="assets/icon-512.png">
+  <link rel="icon" type="image/png" href="assets/favicon.png">
+  <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">
+  <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
+  <link rel="stylesheet" href="styles.css">
+  <script src="config.js"></script>
+  <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+</head>
+<body>
+  <div id="map" class="map" aria-label="Karte mit Boxry Automaten"></div>
+
+  <!-- Suche + Konto -->
+  <header class="topbar">
+    <div class="search" id="search">
+      <img class="search-mark" src="assets/favicon.png" alt="Boxry" width="28" height="28">
+      <label class="sr-only" for="search-input">Stadt, Adresse oder Automat suchen</label>
+      <input id="search-input" type="search" placeholder="Stadt oder Adresse suchen" autocomplete="off" enterkeyhint="search">
+      <button class="icon-btn search-clear" id="search-clear" type="button" aria-label="Suche leeren" hidden>
+        <svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17"/></svg>
+      </button>
+    </div>
+    <button class="avatar-btn" id="account-btn" type="button" aria-label="Konto">
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="8.5" r="3.8"/><path d="M4.5 20c1.4-3.6 4.2-5.4 7.5-5.4s6.1 1.8 7.5 5.4"/></svg>
+    </button>
+    <div class="search-results" id="search-results" role="listbox" hidden></div>
+  </header>
+
+  <!-- Kartensteuerung -->
+  <div class="map-controls" aria-label="Kartensteuerung">
+    <div class="control-group">
+      <button type="button" class="ctl" id="zoom-in" aria-label="Hineinzoomen"><svg viewBox="0 0 24 24"><path d="M12 6v12M6 12h12"/></svg></button>
+      <button type="button" class="ctl" id="zoom-out" aria-label="Herauszoomen"><svg viewBox="0 0 24 24"><path d="M6 12h12"/></svg></button>
+    </div>
+    <div class="control-group">
+      <button type="button" class="ctl" id="locate" aria-label="Mein Standort"><svg viewBox="0 0 24 24"><path d="M20 4L4 11l7 2 2 7z"/></svg></button>
+    </div>
+  </div>
+
+  <!-- Plus: nur für Admins sichtbar -->
+  <button type="button" class="fab" id="fab-add" hidden>
+    <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+    <span>Automat hinzufügen</span>
+  </button>
+
+  <!-- Seitenleiste (Desktop) / Bottom-Sheet (Handy) -->
+  <aside class="panel" id="panel" data-snap="peek">
+    <div class="sheet-grab" id="sheet-grab"><span></span></div>
+    <div class="panel-scroll" id="panel-scroll">
+      <section id="view-list" class="view"></section>
+      <section id="view-detail" class="view" hidden></section>
+    </div>
+  </aside>
+
+  <!-- Auswahl-Modus für Standort -->
+  <div class="pick-banner" id="pick-banner" hidden>
+    <div>
+      <strong>Standort festlegen</strong>
+      <span>Tippe auf die Karte oder zieh den Pin an die genaue Stelle.</span>
+    </div>
+    <button type="button" class="btn btn-dark" id="pick-done">Fertig</button>
+  </div>
+
+  <!-- Dialoge -->
+  <div class="modal" id="modal" hidden>
+    <div class="modal-backdrop" data-close></div>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="modal-title" id="modal-card"></div>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
