@@ -74,7 +74,9 @@ async function createLibreMap(container, { center, zoom, onMapClick, onMoveEnd }
       for (const [mid, mk] of markers) mk.getElement().classList.toggle("is-selected", mid === id);
     },
     flyTo({ lat, lng, zoom: z }, padding) {
-      map.flyTo({ center: [lng, lat], zoom: z ?? Math.max(map.getZoom(), 15), padding: padding || undefined, speed: 1.4, essential: true });
+      const opts = { center: [lng, lat], zoom: z ?? Math.max(map.getZoom(), 15), speed: 1.4, essential: true };
+      if (padding) opts.padding = padding; // padding: undefined lässt MapLibre abstürzen
+      map.flyTo(opts);
     },
     fitBounds(b, padding) {
       map.fitBounds(b, { padding: padding || 60, maxZoom: 13, duration: 900 });

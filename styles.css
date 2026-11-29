@@ -616,3 +616,6 @@ body.picking .tabbar { display: none; }
 .done-check { width: 64px; height: 64px; border-radius: 50%; background: var(--green); color: var(--green-ink); display: grid; place-items: center; }
 .done-check svg { width: 32px; height: 32px; stroke-width: 2.6; }
 @media (max-width: 760px) { .tabbar { width: auto; } }
+.addr-row { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
+.addr-row .btn { height: 48px; }
+.addr-results { max-height: 300px; overflow-y: auto; z-index: 5; }

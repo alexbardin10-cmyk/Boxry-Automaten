@@ -627,7 +627,10 @@ function renderEditor() {
 
         <div class="field"><label for="e-addr">${t("e.addrSearch")}</label>
           <div class="addr-wrap">
-            <input class="input" id="e-addr" placeholder="${esc(t("e.addrPh"))}" autocomplete="off">
+            <div class="addr-row">
+              <input class="input" id="e-addr" type="search" enterkeyhint="search" placeholder="${esc(t("e.addrPh"))}" autocomplete="off">
+              <button type="button" class="btn btn-dark" id="e-addr-go">${t("e.addrGo")}</button>
+            </div>
             <div class="addr-results" id="e-addr-results" hidden></div>
           </div>
         </div>
@@ -692,26 +695,44 @@ function renderEditor() {
   }));
 
   const addr = $("#e-addr"), res = $("#e-addr-results");
-  let tm;
-  addr.addEventListener("input", () => {
-    clearTimeout(tm);
-    tm = setTimeout(async () => {
-      if (addr.value.trim().length < 3) { res.hidden = true; return; }
-      try {
-        const items = await geocode(addr.value, { near: state.map?.center() });
-        res.innerHTML = items.length ? items.map((r, i) => `<button type="button" class="sr-item" data-i="${i}"><span class="sr-icon">${I.pin}</span><span class="sr-text"><div class="sr-title">${esc(r.title)}</div><div class="sr-sub">${esc(r.subtitle)}</div></span></button>`).join("") : `<div class="sr-empty">${t("e.noAddr")}</div>`;
-        res.hidden = false;
-        res.querySelectorAll("[data-i]").forEach((b) => b.addEventListener("click", () => {
-          const r = items[+b.dataset.i];
-          sync();
-          Object.assign(d, { street: r.street || r.title, zip: r.zip, city: r.city, lat: r.lat, lng: r.lng });
-          state.map?.setDraft({ lat: r.lat, lng: r.lng }, (p) => { d.lat = p.lat; d.lng = p.lng; });
-          state.map?.flyTo({ lat: r.lat, lng: r.lng, zoom: 17 });
-          renderEditor();
-        }));
-      } catch (e) { res.innerHTML = `<div class="sr-empty">${t("e.addrOffline")}</div>`; res.hidden = false; }
-    }, 280);
+  let tm, seq = 0, items = [];
+  const pick = (r) => {
+    sync();
+    Object.assign(d, { street: r.street || r.title, zip: r.zip || d.zip, city: r.city || d.city, lat: r.lat, lng: r.lng });
+    res.hidden = true;
+    state.map?.setDraft({ lat: r.lat, lng: r.lng }, (p) => { d.lat = p.lat; d.lng = p.lng; });
+    state.map?.flyTo({ lat: r.lat, lng: r.lng, zoom: 17 });
+    renderEditor();
+    toast(t("e.addrPicked"));
+  };
+  const search = async (thorough) => {
+    const q = addr.value.trim();
+    if (q.length < 3) { res.hidden = true; return; }
+    const my = ++seq;
+    res.innerHTML = `<div class="sr-empty">${t("search.loading")}</div>`; res.hidden = false;
+    try {
+      items = await geocode(q, { near: state.map?.center(), thorough });
+      if (my !== seq) return;
+      res.innerHTML = items.length
+        ? items.map((r, i) => `<button type="button" class="sr-item" data-i="${i}"><span class="sr-icon">${I.pin}</span><span class="sr-text"><div class="sr-title">${esc(r.title)}</div><div class="sr-sub">${esc(r.subtitle)}</div></span></button>`).join("")
+        : `<div class="sr-empty">${t("e.noAddr")}</div>`;
+      res.querySelectorAll("[data-i]").forEach((b) => {
+        // pointerdown: greift, bevor die Tastatur am Handy zuklappt und das Layout springt
+        b.addEventListener("pointerdown", (e) => { e.preventDefault(); pick(items[+b.dataset.i]); });
+        b.addEventListener("keydown", (e) => { if (e.key === "Enter") pick(items[+b.dataset.i]); });
+      });
+    } catch (e) {
+      if (my !== seq) return;
+      res.innerHTML = `<div class="sr-empty">${t("e.addrOffline")}</div>`;
+    }
+  };
+  addr.addEventListener("input", () => { clearTimeout(tm); tm = setTimeout(() => search(false), 350); });
+  addr.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter") return;
+    e.preventDefault(); clearTimeout(tm);
+    if (!res.hidden && items.length && res.querySelector("[data-i]")) pick(items[0]); else search(true);
   });
+  $("#e-addr-go").onclick = () => { clearTimeout(tm); search(true); };
 
   $("#e-pick").onclick = () => { sync(); startPick(); };
 
