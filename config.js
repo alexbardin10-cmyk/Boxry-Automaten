@@ -30,7 +30,8 @@ window.BOXRY_CONFIG = {
   // Echte Konten & gemeinsame Datenbank (später): Supabase-Projekt eintragen.
   // Solange leer, läuft die App im Demo-Modus und speichert im Browser.
   SUPABASE: {
-    URL: "",
-    ANON_KEY: "",
+    URL: "https://jxpbbqzlmeoijxyyykeu.supabase.co",
+    // Öffentlicher Schlüssel (darf im Browser stehen; Schutz über Row-Level-Security)
+    ANON_KEY: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imp4cGJicXpsbWVvaWp4eXl5a2V1Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTU5ODA1MjIsImV4cCI6MjExMTU1NjUyMn0.zDPPBh3GuIwcMSBUpaNhX2i2kVaPiIcFFOVLhd49dY8",
   },
 };
