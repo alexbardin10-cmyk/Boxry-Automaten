@@ -56,6 +56,8 @@ init();
 
 async function init() {
   applyStaticText();
+  try { await Promise.all([store.init(), auth.init()]); }
+  catch (e) { console.error(e); toast(t("toast.dataErr")); }
   state.machines = await store.listMachines();
   try {
     state.map = await createMap($("#map"), {
@@ -73,6 +75,13 @@ async function init() {
   renderAdminUi();
   auth.onChange(() => { renderAdminUi(); rerender(); });
   routeFromHash();
+  // Gemeinsamer Stand: beim Zurückkehren in die App und jede Minute neu laden
+  const sync = async () => {
+    if (store.mode !== "supabase" || document.hidden || !$("#modal").hidden || document.body.classList.contains("picking")) return;
+    try { await store.refresh(); state.machines = await store.listMachines(); refreshMarkers(); rerender(); } catch (e) { console.warn(e); }
+  };
+  document.addEventListener("visibilitychange", sync);
+  setInterval(sync, 60000);
 }
 
 function routeFromHash() {
@@ -462,8 +471,8 @@ function renderQr() {
     </div>`;
   $("#qr-copy").onclick = () => copyText(code, t("qr.copied"));
   bindLangButton($("#page-qr"));
-  $("#qr-save")?.addEventListener("click", () => {
-    store.saveOffer(auth.user(), {
+  $("#qr-save")?.addEventListener("click", async () => {
+    await store.saveOffer(auth.user(), {
       title: $("#qr-t").value.trim(), sub: $("#qr-s").value.trim(),
       code: $("#qr-c").value.trim().toUpperCase().replace(/\s+/g, "") || "BOXRY",
     });
@@ -508,15 +517,15 @@ function renderWishes() {
       </div>
     </div>`;
   bindLangButton($("#page-wishes"));
-  $("#w-form").addEventListener("submit", (e) => {
+  $("#w-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     const v = $("#w-product").value.trim();
     if (v.length < 2) { const el = $("#w-err"); el.textContent = t("w.tooShort"); el.hidden = false; return; }
-    store.addWish(v, $("#w-where").value);
-    renderWishes(); toast(t("w.thanks"));
+    try { await store.addWish(v, $("#w-where").value); renderWishes(); toast(t("w.thanks")); }
+    catch (err) { console.error(err); toast(t("toast.saveErr")); }
   });
-  $("#page-wishes").querySelectorAll("[data-vote]").forEach((b) => b.addEventListener("click", () => { store.toggleVote(b.dataset.vote); renderWishes(); }));
-  $("#page-wishes").querySelectorAll("[data-delw]").forEach((b) => b.addEventListener("click", () => { store.deleteWish(auth.user(), b.dataset.delw); renderWishes(); }));
+  $("#page-wishes").querySelectorAll("[data-vote]").forEach((b) => b.addEventListener("click", async () => { b.disabled = true; try { await store.toggleVote(b.dataset.vote); } catch (e) { toast(t("toast.saveErr")); } renderWishes(); }));
+  $("#page-wishes").querySelectorAll("[data-delw]").forEach((b) => b.addEventListener("click", async () => { await store.deleteWish(auth.user(), b.dataset.delw); renderWishes(); }));
 }
 
 function langButton() {
@@ -539,7 +548,7 @@ function openMenu() {
       ${admin ? `
         <div class="loc-status ok"><span><strong>${t("m.signedInAs")}</strong> · ${t("m.adminText")}</span></div>
         <button type="button" class="btn btn-soft btn-block" id="a-out">${I.logout}${t("m.signOut")}</button>
-        <button type="button" class="link-btn" id="a-reset" style="justify-self:start;color:var(--muted);font-size:13px">${t("m.reset")}</button>
+        ${store.mode === "local" ? `<button type="button" class="link-btn" id="a-reset" style="justify-self:start;color:var(--muted);font-size:13px">${t("m.reset")}</button>` : ""}
       ` : ""}
       <div>
         <a class="menu-link" href="https://boxry.de" target="_blank" rel="noopener">boxry.de ${I.chevron}</a>
@@ -776,6 +785,7 @@ function renderEditor() {
       name: d.name.trim(),
       products: d.products.filter((p) => p.name.trim()).map((p) => ({ ...p, name: p.name.trim(), price: parsePrice(p.price) })),
     };
+    $("#e-save").disabled = true;
     try {
       const saved = await store.saveMachine(auth.user(), out);
       state.machines = await store.listMachines();
@@ -785,7 +795,7 @@ function renderEditor() {
       showTab("locations", true);
       openDetail(saved.id, { fly: true });
       toast(out.id ? t("e.saved") : t("e.created"));
-    } catch (e) { err.textContent = e.message === "storage-full" ? t("e.storageFull") : t("toast.adminOnly"); err.hidden = false; }
+    } catch (e) { console.error(e); err.textContent = e.message === "storage-full" ? t("e.storageFull") : e.message === "admin-only" ? t("toast.adminOnly") : t("toast.saveErr"); err.hidden = false; $("#e-save").disabled = false; }
   };
 }
 
@@ -923,7 +933,10 @@ function openReview(m, preset) {
   $("#rv-save", card).onclick = async () => {
     if (!stars) { const e = $("#rv-err", card); e.textContent = t("r.chooseStars"); e.hidden = false; return; }
     const text = $("#rv-text", card).value;
-    const { isUpdate } = await store.setRating(m.id, stars, text);
+    const btn = $("#rv-save", card); btn.disabled = true;
+    let isUpdate;
+    try { ({ isUpdate } = await store.setRating(m.id, stars, text)); }
+    catch (e) { console.error(e); btn.disabled = false; const er = $("#rv-err", card); er.textContent = t("toast.saveErr"); er.hidden = false; return; }
     const sum = store.ratingSummary(m.id);
     closeModal();
     renderDetail(m);
