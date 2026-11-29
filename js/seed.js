@@ -17,7 +17,7 @@ export const SEED_MACHINES = [
       en: "Our first location. Cold drinks, energy drinks and snacks for sports and events at Pineapple Park.",
       de: "Unser erster Standort. Kalte Getränke, Energy und Snacks für Sport und Events im Pineapple Park.",
     },
-    hours: { en: "Mon–Sun, 10:00–22:00", de: "Mo–So, 10:00–22:00" },
+    hours: { mon: { o: "10:00", c: "22:00" }, tue: { o: "10:00", c: "22:00" }, wed: { o: "10:00", c: "22:00" }, thu: { o: "10:00", c: "22:00" }, fri: { o: "10:00", c: "22:00" }, sat: { o: "10:00", c: "22:00" }, sun: { o: "10:00", c: "22:00" } },
     vendonId: "",
     photos: [],
     products: [

@@ -65,10 +65,20 @@ export const store = {
   },
 
   // Eine Bewertung pro Gerät und Automat. Erneutes Bewerten überschreibt.
-  async setRating(machineId, stars) {
+  async setRating(machineId, stars, text = "") {
     const s = Math.max(1, Math.min(5, Math.round(stars)));
-    db.ratings[machineId + "|" + DEVICE] = { stars: s, at: new Date().toISOString() };
+    const key = machineId + "|" + DEVICE;
+    const prev = db.ratings[key];
+    db.ratings[key] = { stars: s, text: String(text).trim().slice(0, 1000), at: prev?.at || new Date().toISOString(), editedAt: prev ? new Date().toISOString() : null };
     persist();
+    return { isUpdate: Boolean(prev) };
+  },
+  // Alle Bewertungen eines Automaten, neueste zuerst
+  reviews(machineId) {
+    return Object.entries(db.ratings)
+      .filter(([k]) => k.split("|")[0] === machineId)
+      .map(([k, v]) => ({ ...v, text: v.text || "", mine: k.split("|")[1] === DEVICE }))
+      .sort((a, b) => (b.editedAt || b.at).localeCompare(a.editedAt || a.at));
   },
   async removeRating(machineId) {
     delete db.ratings[machineId + "|" + DEVICE];
@@ -82,7 +92,8 @@ export const store = {
       sum += v.stars; count++;
       if (did === DEVICE) mine = v.stars;
     }
-    return { avg: count ? sum / count : 0, count, mine };
+    const own = db.ratings[machineId + "|" + DEVICE];
+    return { avg: count ? sum / count : 0, count, mine, mineText: own?.text || "" };
   },
 
   // Produktwünsche: jeder darf wünschen, eine Stimme pro Gerät und Wunsch.

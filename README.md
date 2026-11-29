@@ -69,3 +69,15 @@ Die Sortiment-Ansicht zeigt dann Bestand („7 verfügbar“, „Ausverkauft“)
 - `js/geocode.js` – Orts- und Adresssuche
 - `js/vendon.js` – Vendon-Schnittstelle (leer)
 - `js/seed.js` – Beispielautomat Pineapple Park mit Sortiment (Beispielpreise)
+
+## E-Mail-Benachrichtigungen
+
+Neue/geänderte Bewertungen und Feedback gehen per E-Mail an `NOTIFY_EMAIL` in `config.js`
+(info@boxry.de), über den kostenlosen Dienst FormSubmit (`js/notify.js`).
+Beim ersten Absenden kommt eine Bestätigungs-Mail von FormSubmit an info@boxry.de.
+Erst nach Klick auf „Activate Form“ werden die Benachrichtigungen zugestellt.
+
+## Öffnungszeiten
+
+Werden pro Wochentag mit Schalter und Uhrzeit-Auswahl (30-Minuten-Schritte) gepflegt
+(`js/hours.js`). Die App zeigt automatisch „Jetzt geöffnet/geschlossen“.

@@ -11,6 +11,9 @@ window.BOXRY_CONFIG = {
   // Optional: Map-ID aus der Google Cloud Console für einen eigenen Kartenstil.
   GOOGLE_MAPS_MAP_ID: "DEMO_MAP_ID",
 
+  // E-Mail-Adresse für Benachrichtigungen (neue Bewertung, Feedback).
+  NOTIFY_EMAIL: "info@boxry.de",
+
   // Startansicht der Karte (München)
   START_CENTER: { lat: 48.1405, lng: 11.5480 },
   START_ZOOM: 12,

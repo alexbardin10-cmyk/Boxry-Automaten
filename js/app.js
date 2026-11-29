@@ -4,6 +4,8 @@ import { auth } from "./auth.js";
 import { geocode } from "./geocode.js";
 import { vendon } from "./vendon.js";
 import { t, tn, tx, getLang, setLang, LANGUAGES, locale } from "./i18n.js";
+import { DAYS, TIMES, isStructured, defaultHours, dayName, summarize, isOpenNow } from "./hours.js";
+import { notify } from "./notify.js";
 
 const cfg = window.BOXRY_CONFIG;
 const $ = (s, r = document) => r.querySelector(s);
@@ -76,7 +78,7 @@ async function init() {
 function routeFromHash() {
   const h = location.hash.slice(1);
   const m = h.match(/^automat-(.+)$/);
-  if (h === "qr" || h === "wishes") return showTab(h);
+  if (h === "qr" || h === "wishes" || h === "feedback") return showTab(h);
   if (m && state.machines.some((x) => x.id === m[1])) { showTab("locations", true); return openDetail(m[1], { fly: true }); }
   showTab("locations", true);
   renderList();
@@ -101,6 +103,7 @@ function rerender() {
   applyStaticText();
   if (state.tab === "qr") return renderQr();
   if (state.tab === "wishes") return renderWishes();
+  if (state.tab === "feedback") return renderFeedback();
   if (state.selectedId) renderDetail(state.machines.find((m) => m.id === state.selectedId));
   else renderList();
 }
@@ -118,9 +121,11 @@ function showTab(tab, silent) {
   document.querySelectorAll(".tab").forEach((b) => { if (b.dataset.tab === tab) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current"); });
   $("#page-qr").hidden = tab !== "qr";
   $("#page-wishes").hidden = tab !== "wishes";
+  $("#page-feedback").hidden = tab !== "feedback";
   document.body.classList.toggle("on-page", tab !== "locations");
   if (tab === "qr") { renderQr(); setHash("qr"); }
   else if (tab === "wishes") { renderWishes(); setHash("wishes"); }
+  else if (tab === "feedback") { renderFeedback(); setHash("feedback"); }
   else if (!silent) { setHash(state.selectedId ? "automat-" + state.selectedId : ""); state.map?.resize(); if (!state.selectedId) renderList(); }
 }
 
@@ -142,6 +147,7 @@ function renderList() {
     .map(([k, l]) => `<button type="button" class="chip" data-filter="${k}" aria-pressed="${state.filter === k}">${t(l)}</button>`).join("");
 
   view.innerHTML = `
+    <img class="brand-logo list-logo" src="assets/logo.png" alt="Boxry. Be sporty. Be smart. Be Boxry.">
     <div class="list-head">
       <div>
         <h1 class="list-title">${inView.length ? tn("list.near", inView.length) : t("list.title")}</h1>
@@ -224,7 +230,8 @@ function renderDetail(m) {
   const r = store.ratingSummary(m.id);
   const photos = m.photos || [];
   const addr = `${m.street}, ${m.zip} ${m.city}`.replace(/\s+,/, ",");
-  const hint = tx(m.locationHint), hours = tx(m.hours), desc = tx(m.description);
+  const hint = tx(m.locationHint), desc = tx(m.description);
+  const reviews = store.reviews(m.id);
 
   view.innerHTML = `
     <div class="detail-top">
@@ -260,7 +267,7 @@ function renderDetail(m) {
       <h2 class="d-h">${t("d.location")}</h2>
       <div class="info-row">${I.pin}<div class="info-main"><strong>${esc(m.street)}</strong><span>${esc(m.zip)} ${esc(m.city)}</span></div></div>
       ${hint ? `<div class="info-row">${I.door}<div class="info-main"><strong>${esc(hint)}</strong><span>${t("d.howToFind")}</span></div></div>` : ""}
-      ${hours ? `<div class="info-row">${I.clock}<div class="info-main"><strong>${esc(hours)}</strong><span>${t("d.access")}</span></div></div>` : ""}
+      ${hoursHtml(m.hours)}
     </div>
 
     ${desc ? `<div class="d-section"><h2 class="d-h">${t("d.about")}</h2><p class="d-desc">${esc(desc)}</p></div>` : ""}
@@ -275,11 +282,12 @@ function renderDetail(m) {
             <div class="rate-meta">${r.count ? tn("d.rating", r.count) : t("d.noRatings")}</div>
           </div>
         </div>
-        <div class="field-label">${r.mine ? t("d.yourRating") : t("d.rateQ")}</div>
+        <div class="field-label">${r.mine ? t("r.yours") : t("d.rateQ")}</div>
         <div class="stars-input" role="radiogroup" aria-label="${t("d.yourRating")}">
           ${[1, 2, 3, 4, 5].map((n) => `<button type="button" class="star-btn${n <= r.mine ? " on" : ""}" data-star="${n}" role="radio" aria-checked="${n === r.mine}" aria-label="${t("d.stars", { n })}">${I.star}</button>`).join("")}
         </div>
-        <div class="rate-hint">${r.mine ? `${t("d.rateHintMine")} <button type="button" class="link-btn" id="d-unrate">${t("d.remove")}</button>` : t("d.rateHint")}</div>
+        <button type="button" class="btn btn-ghost btn-sm" id="d-review" style="justify-self:start">${I.edit}${r.mine ? t("r.edit") : t("r.write")}</button>
+        ${reviews.length ? `<div class="reviews">${reviews.map(reviewHtml).join("")}</div>` : ""}
       </div>
     </div>
 
@@ -299,13 +307,9 @@ function renderDetail(m) {
   $("#d-sortiment").onclick = () => openSortiment(m);
   $("#d-copy").onclick = () => copyText(addr, t("d.addrCopied"));
   $("#d-share").onclick = () => copyText(location.href.split("#")[0] + "#automat-" + m.id, t("d.linkCopied"));
+  view.querySelectorAll("[data-star]").forEach((b) => b.addEventListener("click", () => openReview(m, +b.dataset.star)));
+  $("#d-review").onclick = () => openReview(m, r.mine || 0);
   $("#d-unrate")?.addEventListener("click", async () => { await store.removeRating(m.id); renderDetail(m); toast(t("d.ratingRemoved")); });
-  view.querySelectorAll("[data-star]").forEach((b) => b.addEventListener("click", async () => {
-    const had = r.mine;
-    await store.setRating(m.id, +b.dataset.star);
-    renderDetail(m);
-    toast(had ? t("d.ratingChanged") : t("d.ratingThanks"));
-  }));
   $("#d-edit")?.addEventListener("click", () => openEditor(m));
   $("#d-del")?.addEventListener("click", () => {
     $("#d-confirm").innerHTML = `<div class="confirm" style="margin-top:12px"><p>${t("d.deleteQ", { name: esc(m.name) })}</p>
@@ -335,13 +339,16 @@ function starsStatic(avg) {
 
 // ============================================================ Sortiment
 async function openSortiment(m) {
-  const products = (m.products || []).map((p) => ({ ...p, group: groupKey(p.group) }));
-  const groups = PRODUCT_GROUPS.filter((g) => products.some((p) => p.group === g));
   let live = null;
-  if (vendon.isConnected() && m.vendonId) {
+  if (vendonLive(m)) {
     try { live = await vendon.fetchLive(m.vendonId); } catch (e) { console.warn(e); }
   }
+  // Mit Vendon: nur die Produkte, die wirklich im Automaten sind
+  const source = live ? live.products.map((p, i) => ({ id: "v" + i, group: p.group || "other", ...p })) : (m.products || []);
+  const products = source.map((p) => ({ ...p, group: groupKey(p.group) }));
+  const groups = PRODUCT_GROUPS.filter((g) => products.some((p) => p.group === g));
   const liveByName = new Map((live?.products || []).map((p) => [p.name, p]));
+  let query = "";
   let active = "all";
 
   const body = () => {
@@ -350,19 +357,26 @@ async function openSortiment(m) {
       ${live ? `<div class="vendon-note"><div class="vi">${I.live}</div><div><strong>${t("s.liveTitle")}</strong><span>${t("s.liveAt", { time: new Date(live.updatedAt).toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" }) })}</span></div></div>`
       : `<div class="vendon-note"><div class="vi">${I.live}</div><div><strong>${t("s.soonTitle")}</strong><span>${t("s.soonText")}</span></div></div>`}
       ${groups.length > 1 ? `<div class="seg">${["all", ...groups].map((g) => `<button type="button" class="chip" data-g="${g}" aria-pressed="${g === active}">${g === "all" ? t("s.all") : t("grp." + g)}</button>`).join("")}</div>` : ""}
-      ${products.length ? shown.map((g) => `
+      ${products.length > 8 ? `<input class="input p-search" id="s-q" type="search" placeholder="${esc(t("s.search"))}" value="${esc(query)}">` : ""}
+      ${products.length ? shown.map((g) => {
+        const items = products.filter((p) => p.group === g && (!query || p.name.toLowerCase().includes(query.toLowerCase())));
+        if (!items.length) return "";
+        return `
         <div class="p-group">
-          <h3>${t("grp." + g)}</h3>
-          ${products.filter((p) => p.group === g).map((p) => {
+          <h3>${t("grp." + g)} <span>${items.length}</span></h3>
+          <div class="p-grid">
+          ${items.map((p) => {
             const l = liveByName.get(p.name);
             const price = l?.price ?? p.price;
-            return `<div class="p-row">
-              <div><div class="p-name">${esc(p.name)}</div>
-                <div class="p-size">${esc(p.size || "")}${stockHtml(l)}</div></div>
-              <div class="p-price">${euro().format(price)}</div>
+            return `<div class="p-tile${l && l.stock <= 0 ? " is-out" : ""}">
+              <div class="p-name">${esc(p.name)}</div>
+              <div class="p-size">${esc(p.size || "")}</div>
+              <div class="p-foot"><span class="p-price">${euro().format(price)}</span>${stockHtml(l)}</div>
             </div>`;
           }).join("")}
-        </div>`).join("") : `<div class="empty"><strong>${t("s.empty")}</strong></div>`}
+          </div>
+        </div>`;
+      }).join("") : `<div class="empty"><strong>${t("s.empty")}</strong></div>`}
       <p class="fine">${live ? t("s.fineLive") : t("s.fine")}</p>
     `;
   };
@@ -370,14 +384,23 @@ async function openSortiment(m) {
   const card = openModal(`
     <div class="m-head">
       <div class="titles"><h2 id="modal-title">${t("s.title")}</h2><p>${t("s.count", { name: esc(m.name), n: products.length })}</p></div>
+      ${auth.isAdmin() && !live ? `<button type="button" class="btn btn-soft btn-sm" id="s-edit">${I.edit}${t("s.editProducts")}</button>` : ""}
       <button type="button" class="round-btn" data-close aria-label="${t("close")}">${I.close}</button>
     </div>
     <div class="m-body" id="s-body">${body()}</div>
   `);
-  const bind = () => card.querySelectorAll("[data-g]").forEach((b) => b.addEventListener("click", () => {
-    active = b.dataset.g; $("#s-body").innerHTML = body(); bind();
-  }));
+  const bind = () => {
+    card.querySelectorAll("[data-g]").forEach((b) => b.addEventListener("click", () => {
+      active = b.dataset.g; $("#s-body").innerHTML = body(); bind();
+    }));
+    $("#s-q", card)?.addEventListener("input", (e) => {
+      query = e.target.value; const pos = e.target.selectionStart;
+      $("#s-body").innerHTML = body(); bind();
+      const q = $("#s-q", card); q.focus(); q.setSelectionRange(pos, pos);
+    });
+  };
   bind();
+  $("#s-edit", card)?.addEventListener("click", () => openEditor(m));
 }
 
 function stockHtml(l) {
@@ -402,7 +425,7 @@ function renderQr() {
 
   $("#page-qr").innerHTML = `
     <div class="page-inner">
-      <div class="page-head"><img src="assets/wordmark.png" alt="Boxry">${langButton()}</div>
+      <div class="page-head"><img class="brand-logo" src="assets/logo.png" alt="Boxry. Be sporty. Be smart. Be Boxry.">${langButton()}</div>
       <div>
         <div class="eyebrow">${t("qr.eyebrow")}</div>
         <h1>${t("qr.title")}</h1>
@@ -455,7 +478,7 @@ function renderWishes() {
   const names = Object.fromEntries(state.machines.map((m) => [m.id, m.name]));
   $("#page-wishes").innerHTML = `
     <div class="page-inner">
-      <div class="page-head"><img src="assets/wordmark.png" alt="Boxry">${langButton()}</div>
+      <div class="page-head"><img class="brand-logo" src="assets/logo.png" alt="Boxry. Be sporty. Be smart. Be Boxry.">${langButton()}</div>
       <div><h1>${t("w.title")}</h1></div>
       <p class="lead">${t("w.text")}</p>
       <form class="sheet wish-form" id="w-form" novalidate>
@@ -506,7 +529,7 @@ function openMenu() {
   const admin = auth.isAdmin();
   const card = openModal(`
     <div class="m-head">
-      <div class="titles"><img class="wordmark" src="assets/wordmark.png" alt="Boxry"></div>
+      <div class="titles"><img class="brand-logo" src="assets/logo.png" alt="Boxry. Be sporty. Be smart. Be Boxry."></div>
       <button type="button" class="round-btn" data-close aria-label="${t("close")}">${I.close}</button>
     </div>
     <div class="m-body form">
@@ -564,11 +587,11 @@ function openEditor(existing) {
   if (!auth.isAdmin()) { toast(t("toast.adminOnly")); return; }
   const base = existing ? {
     ...structuredClone(existing),
-    locationHint: tx(existing.locationHint), hours: tx(existing.hours), description: tx(existing.description),
+    locationHint: tx(existing.locationHint), hours: isStructured(existing.hours) ? structuredClone(existing.hours) : defaultHours(), description: tx(existing.description),
     products: (existing.products || []).map((p) => ({ ...p, group: groupKey(p.group) })),
   } : {
     name: "", category: "kombi", street: "", zip: "", city: "", lat: null, lng: null,
-    locationHint: "", hours: "", description: "", vendonId: "", photos: [],
+    locationHint: "", hours: defaultHours(), description: "", vendonId: "", photos: [],
     products: [{ id: "n1", group: "drinks", name: "", size: "", price: "" }],
   };
   editor = { data: base, isNew: !existing };
@@ -613,8 +636,9 @@ function renderEditor() {
 
         <div class="field"><label for="e-hint">${t("e.where")}</label>
           <input class="input" id="e-hint" value="${esc(d.locationHint)}" placeholder="${esc(t("e.wherePh"))}"></div>
-        <div class="field"><label for="e-hours">${t("e.hours")}</label>
-          <input class="input" id="e-hours" value="${esc(d.hours)}" placeholder="${esc(t("e.hoursPh"))}"></div>
+        <div class="field"><span class="field-label">${t("h.title")}</span>
+          <div class="hours-edit" id="e-hours"></div>
+          <button type="button" class="btn btn-soft btn-sm" id="e-hours-copy" style="justify-self:start">${t("h.copyAll")}</button></div>
         <div class="field"><label for="e-desc">${t("e.desc")}</label>
           <textarea class="textarea" id="e-desc" maxlength="280" placeholder="${esc(t("e.descPh"))}">${esc(d.description)}</textarea></div>
 
@@ -624,12 +648,13 @@ function renderEditor() {
           <small>${t("e.coverHint")}</small></div>
 
         <div class="field"><span class="field-label">${t("e.products")}</span>
+          ${vendonLive(d) ? `<div class="vendon-note"><div class="vi">${I.live}</div><div><span>${t("e.vendonActive")}</span></div></div>` : `
           <div class="prod-edit" id="e-prods"></div>
-          <button type="button" class="btn btn-soft btn-sm" id="e-addprod" style="justify-self:start">${I.plus}${t("e.addProduct")}</button></div>
+          <button type="button" class="btn btn-soft btn-sm" id="e-addprod" style="justify-self:start">${I.plus}${t("e.addProduct")}</button>`}</div>
 
         <div class="field"><label for="e-vendon">${t("e.vendon")}</label>
           <input class="input" id="e-vendon" value="${esc(d.vendonId)}" placeholder="${esc(t("e.vendonPh"))}">
-          <small>${t("e.vendonHint")}</small></div>
+          <small>${vendon.isConnected() ? t("e.vendonHint") : t("e.vendonPending")}</small></div>
         <p class="err" id="e-err" hidden></p>
       </form>
     </div>
@@ -641,8 +666,9 @@ function renderEditor() {
 
   const sync = () => {
     d.name = $("#e-name").value; d.street = $("#e-street").value; d.zip = $("#e-zip").value; d.city = $("#e-city").value;
-    d.locationHint = $("#e-hint").value; d.hours = $("#e-hours").value; d.description = $("#e-desc").value; d.vendonId = $("#e-vendon").value;
-    d.products = [...card.querySelectorAll(".prod-line")].map((row, i) => ({
+    d.locationHint = $("#e-hint").value; d.description = $("#e-desc").value; d.vendonId = $("#e-vendon").value;
+    d.hours = readHours(card);
+    if (card.querySelector("#e-prods")) d.products = [...card.querySelectorAll(".prod-line")].map((row, i) => ({
       id: row.dataset.id || "p" + i,
       group: row.querySelector("[data-k=group]").value,
       name: row.querySelector("[data-k=name]").value,
@@ -707,6 +733,7 @@ function renderEditor() {
   });
 
   const renderProds = () => {
+    if (!$("#e-prods")) return;
     $("#e-prods").innerHTML = d.products.map((p, i) => `
       <div class="prod-line" data-id="${esc(p.id || "")}">
         <input class="input" data-k="name" value="${esc(p.name)}" placeholder="${t("e.product")}" aria-label="${t("e.product")}">
@@ -720,7 +747,13 @@ function renderEditor() {
     $("#e-prods").querySelectorAll("[data-rmp]").forEach((b) => b.addEventListener("click", () => { sync(); d.products.splice(+b.dataset.rmp, 1); renderProds(); }));
   };
   renderProds();
-  $("#e-addprod").onclick = () => {
+  renderHoursEdit(card, d);
+  $("#e-hours-copy").onclick = () => {
+    d.hours = readHours(card);
+    DAYS.forEach((k) => (d.hours[k] = d.hours.mon ? { ...d.hours.mon } : null));
+    renderHoursEdit(card, d);
+  };
+  if ($("#e-addprod")) $("#e-addprod").onclick = () => {
     sync();
     const last = d.products[d.products.length - 1];
     d.products.push({ id: "n" + Date.now(), group: last?.group || "drinks", name: "", size: "", price: "" });
@@ -774,7 +807,8 @@ function startPick() {
 }
 
 function handleMapClick(p) {
-  if (document.body.classList.contains("picking") && editor) {
+  if (!document.body.classList.contains("picking")) { if (isMobile()) setSnap("min"); return; }
+  if (editor) {
     editor.data.lat = p.lat; editor.data.lng = p.lng;
     state.map.setDraft(p, (q) => { editor.data.lat = q.lat; editor.data.lng = q.lng; });
   }
@@ -805,6 +839,173 @@ function compressImage(file, max = 1280, q = 0.8) {
     };
     img.onerror = reject;
     img.src = url;
+  });
+}
+
+
+// ============================================================ Öffnungszeiten
+function hoursHtml(h) {
+  const rows = summarize(h);
+  if (!rows.length) return "";
+  const open = isOpenNow(h);
+  return `<div class="info-row">${I.clock}<div class="info-main">
+    ${open === null ? "" : `<span class="open-chip ${open ? "is-open" : ""}">${open ? t("h.openNow") : t("h.closedNow")}</span>`}
+    <div class="hours-list">${rows.map((r) => `<div>${r.label ? `<span>${esc(r.label)}</span>` : ""}<strong>${esc(r.value)}</strong></div>`).join("")}</div>
+  </div></div>`;
+}
+
+function renderHoursEdit(card, d) {
+  const h = d.hours;
+  const opts = (sel, list) => list.map((x) => `<option ${x === sel ? "selected" : ""}>${x}</option>`).join("");
+  $("#e-hours", card).innerHTML = DAYS.map((day) => {
+    const v = h[day];
+    return `<div class="h-row" data-day="${day}">
+      <label class="switch"><input type="checkbox" data-k="on" ${v ? "checked" : ""}><span></span></label>
+      <span class="h-day">${esc(dayName(day, "long"))}</span>
+      ${v ? `<span class="h-times">
+        <select class="select" data-k="o" aria-label="${t("h.from")}">${opts(v.o, TIMES.slice(0, 48))}</select>
+        <span class="h-dash">–</span>
+        <select class="select" data-k="c" aria-label="${t("h.to")}">${opts(v.c, TIMES.slice(1))}</select>
+      </span>` : `<span class="h-closed">${t("h.closed")}</span>`}
+    </div>`;
+  }).join("");
+  card.querySelectorAll('.h-row [data-k="on"]').forEach((cb) => cb.addEventListener("change", () => {
+    d.hours = readHours(card);
+    const day = cb.closest(".h-row").dataset.day;
+    d.hours[day] = cb.checked ? { o: "10:00", c: "22:00" } : null;
+    renderHoursEdit(card, d);
+  }));
+}
+
+function readHours(card) {
+  const out = {};
+  card.querySelectorAll(".h-row").forEach((row) => {
+    const on = row.querySelector('[data-k="on"]').checked;
+    const o = row.querySelector('[data-k="o"]'), c = row.querySelector('[data-k="c"]');
+    out[row.dataset.day] = on ? { o: o ? o.value : "10:00", c: c ? c.value : "22:00" } : null;
+  });
+  return out;
+}
+
+function vendonLive(m) { return vendon.isConnected() && Boolean(m?.vendonId); }
+
+// ============================================================ Bewertungen
+function reviewHtml(r) {
+  const date = new Date(r.editedAt || r.at).toLocaleDateString(locale(), { day: "numeric", month: "short", year: "numeric" });
+  return `<div class="review">
+    <div class="review-head"><span class="stars-static">${starsStatic(r.stars)}</span>
+      <span class="review-meta">${r.mine ? t("r.yours") : t("r.anon")} · ${date}${r.editedAt ? " · " + t("r.edited") : ""}</span></div>
+    ${r.text ? `<p>${esc(r.text)}</p>` : ""}
+  </div>`;
+}
+
+function openReview(m, preset) {
+  const r = store.ratingSummary(m.id);
+  let stars = preset || r.mine || 0;
+  const card = openModal(`
+    <div class="m-head">
+      <div class="titles"><h2 id="modal-title">${r.mine ? t("r.edit") : t("r.write")}</h2><p>${esc(m.name)}</p></div>
+      <button type="button" class="round-btn" data-close aria-label="${t("close")}">${I.close}</button>
+    </div>
+    <div class="m-body form">
+      <div class="stars-input stars-lg" role="radiogroup" aria-label="${t("d.yourRating")}" id="rv-stars"></div>
+      <textarea class="textarea" id="rv-text" maxlength="1000" placeholder="${esc(t("r.textPh"))}">${esc(r.mineText)}</textarea>
+      <p class="rate-hint" style="margin:0">${t("r.hint")}</p>
+      <p class="err" id="rv-err" hidden></p>
+      <button type="button" class="btn btn-dark btn-lg btn-block" id="rv-save">${r.mine ? t("r.update") : t("r.submit")}</button>
+      ${r.mine ? `<button type="button" class="link-btn" id="rv-del" style="justify-self:center;color:var(--muted)">${t("d.remove")}</button>` : ""}
+    </div>`, { narrow: true });
+  const paint = () => {
+    $("#rv-stars", card).innerHTML = [1, 2, 3, 4, 5].map((n) => `<button type="button" class="star-btn${n <= stars ? " on" : ""}" data-s="${n}" role="radio" aria-checked="${n === stars}" aria-label="${t("d.stars", { n })}">${I.star}</button>`).join("");
+    card.querySelectorAll("[data-s]").forEach((b) => b.addEventListener("click", () => { stars = +b.dataset.s; paint(); }));
+  };
+  paint();
+  $("#rv-save", card).onclick = async () => {
+    if (!stars) { const e = $("#rv-err", card); e.textContent = t("r.chooseStars"); e.hidden = false; return; }
+    const text = $("#rv-text", card).value;
+    const { isUpdate } = await store.setRating(m.id, stars, text);
+    const sum = store.ratingSummary(m.id);
+    closeModal();
+    renderDetail(m);
+    toast(isUpdate ? t("d.ratingChanged") : t("d.ratingThanks"));
+    notify(`${isUpdate ? "Bewertung geändert" : "Neue Bewertung"}: ${m.name} – ${stars}/5`, {
+      Automat: `${m.name}, ${m.street}, ${m.zip} ${m.city}`,
+      Sterne: `${stars} von 5`,
+      Text: text.trim() || "(kein Text)",
+      "Aktueller Score": `${sum.avg.toFixed(1).replace(".", ",")} aus ${sum.count} Bewertung(en)`,
+    });
+  };
+  $("#rv-del", card)?.addEventListener("click", async () => { await store.removeRating(m.id); closeModal(); renderDetail(m); toast(t("d.ratingRemoved")); });
+}
+
+// ============================================================ Feedback
+const FEEDBACK_TOPICS = ["dispense", "payment", "empty", "damage", "idea", "other"];
+let feedbackSent = false;
+
+function renderFeedback() {
+  const page = $("#page-feedback");
+  if (feedbackSent) {
+    page.innerHTML = `<div class="page-inner">
+      <div class="page-head"><img class="brand-logo" src="assets/logo.png" alt="Boxry. Be sporty. Be smart. Be Boxry.">${langButton()}</div>
+      <div class="sheet done-box">
+        <div class="done-check"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></div>
+        <h1>${t("f.thanksTitle")}</h1>
+        <p class="lead">${t("f.thanksText")}</p>
+        <button type="button" class="btn btn-soft" id="f-again">${t("f.again")}</button>
+      </div></div>`;
+    bindLangButton(page);
+    $("#f-again").onclick = () => { feedbackSent = false; renderFeedback(); };
+    return;
+  }
+  page.innerHTML = `
+    <div class="page-inner">
+      <div class="page-head"><img class="brand-logo" src="assets/logo.png" alt="Boxry. Be sporty. Be smart. Be Boxry.">${langButton()}</div>
+      <div><h1>${t("f.title")}</h1></div>
+      <p class="lead">${t("f.text")}</p>
+      <form class="sheet form" id="f-form" novalidate>
+        <div class="field"><label for="f-where">${t("f.where")}</label>
+          <select class="select" id="f-where">
+            <option value="">${t("f.pick")}</option>
+            ${state.machines.map((m) => `<option value="${esc(m.id)}" ${m.id === state.selectedId ? "selected" : ""}>${esc(m.name)}, ${esc(m.city)}</option>`).join("")}
+          </select></div>
+        <div class="field"><span class="field-label">${t("f.topic")}</span>
+          <div class="topic-grid">${FEEDBACK_TOPICS.map((k) => `<button type="button" class="chip" data-topic="${k}" aria-pressed="false">${t("f.t." + k)}</button>`).join("")}</div></div>
+        <div class="field"><label for="f-msg">${t("f.msg")}</label>
+          <textarea class="textarea" id="f-msg" maxlength="2000" placeholder="${esc(t("f.msgPh"))}"></textarea></div>
+        <div class="field"><label for="f-email">${t("f.email")}</label>
+          <input class="input" id="f-email" type="email" autocomplete="email" placeholder="name@mail.com">
+          <small>${t("f.emailHint")}</small></div>
+        <p class="err" id="f-err" hidden></p>
+        <button type="submit" class="btn btn-dark btn-lg" id="f-send">${t("f.submit")}</button>
+      </form>
+      <p class="fine" style="margin:0">${t("f.note")}</p>
+    </div>`;
+  bindLangButton(page);
+  let topic = "";
+  page.querySelectorAll("[data-topic]").forEach((b) => b.addEventListener("click", () => {
+    topic = b.dataset.topic;
+    page.querySelectorAll("[data-topic]").forEach((x) => x.setAttribute("aria-pressed", x === b));
+  }));
+  $("#f-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const err = $("#f-err"), msg = $("#f-msg").value.trim();
+    if (!topic) { err.textContent = t("f.errTopic"); err.hidden = false; return; }
+    if (msg.length < 3) { err.textContent = t("f.errMsg"); err.hidden = false; return; }
+    const btn = $("#f-send"); btn.disabled = true; btn.textContent = t("f.sending");
+    const m = state.machines.find((x) => x.id === $("#f-where").value);
+    const ok = await notify(`Feedback: ${t("f.t." + topic)}${m ? " – " + m.name : ""}`, {
+      Automat: m ? `${m.name}, ${m.street}, ${m.zip} ${m.city}` : "(nicht angegeben)",
+      Thema: t("f.t." + topic),
+      Nachricht: msg,
+      "E-Mail für Antwort": $("#f-email").value.trim() || "(keine)",
+      Sprache: getLang(),
+      ...( $("#f-email").value.trim() ? { _replyto: $("#f-email").value.trim() } : {}),
+    });
+    if (ok) { feedbackSent = true; renderFeedback(); }
+    else {
+      btn.disabled = false; btn.textContent = t("f.submit");
+      err.innerHTML = `${t("f.errSend")} <strong style="user-select:all">${esc(cfg.NOTIFY_EMAIL || "info@boxry.de")}</strong>`; err.hidden = false;
+    }
   });
 }
 
@@ -900,37 +1101,65 @@ function bindChrome() {
 function setSnap(s) {
   if (!isMobile() || !s) return;
   $("#panel").dataset.snap = s;
+  if (s === "min") $("#panel-scroll").scrollTop = 0;
 }
+
+// Bottom-Sheet am Handy: ziehen am Griff oder am Inhalt (wenn oben angekommen),
+// rastet ein bei klein / mittel / groß; Tippen auf die Karte klappt es ein.
 function bindSheet() {
-  const panel = $("#panel"), grab = $("#sheet-grab");
-  let startY = 0, startT = 0, dragging = false, h = 0;
-  const order = ["peek", "half", "full"];
-  const ty = () => new DOMMatrix(getComputedStyle(panel).transform).m42;
-  grab.addEventListener("pointerdown", (e) => {
-    if (!isMobile()) return;
-    dragging = true; startY = e.clientY; startT = ty(); h = panel.offsetHeight;
-    panel.classList.add("dragging"); grab.setPointerCapture(e.pointerId);
-  });
-  grab.addEventListener("pointermove", (e) => {
-    if (!dragging) return;
-    const y = Math.max(0, Math.min(h - 120, startT + e.clientY - startY));
-    panel.style.transform = `translateY(${y}px)`;
-  });
-  const end = (e) => {
-    if (!dragging) return;
-    dragging = false;
-    panel.classList.remove("dragging");
-    const moved = e.clientY - startY;
-    panel.style.transform = "";
-    const cur = order.indexOf(panel.dataset.snap);
-    if (Math.abs(moved) < 6) panel.dataset.snap = order[(cur + 1) % 3];
-    else if (moved < -40) panel.dataset.snap = order[Math.min(2, cur + 1)];
-    else if (moved > 40) panel.dataset.snap = order[Math.max(0, cur - 1)];
+  const panel = $("#panel"), grab = $("#sheet-grab"), scroller = $("#panel-scroll");
+  const order = ["min", "peek", "half", "full"];
+  const heights = () => {
+    const tab = $("#tabbar").offsetHeight;
+    const full = innerHeight - tab - 76;
+    return { min: 92, peek: Math.min(262, full), half: Math.round(Math.min(full, innerHeight * 0.56)), full };
   };
-  grab.addEventListener("pointerup", end);
-  grab.addEventListener("pointercancel", end);
-  $("#panel-scroll").addEventListener("click", (e) => {
-    if (isMobile() && panel.dataset.snap === "peek" && !e.target.closest("button, a")) panel.dataset.snap = "half";
+  let drag = null;
+  const start = (y) => { drag = { y0: y, h0: panel.offsetHeight, h: panel.offsetHeight, moved: 0 }; panel.classList.add("dragging"); };
+  const move = (y) => {
+    if (!drag) return;
+    const H = heights();
+    drag.moved = y - drag.y0;
+    drag.h = Math.max(64, Math.min(H.full, drag.h0 - drag.moved));
+    panel.style.height = drag.h + "px";
+  };
+  const end = (tap) => {
+    if (!drag) return;
+    const H = heights(), d = drag; drag = null;
+    panel.classList.remove("dragging");
+    panel.style.height = "";
+    const cur = order.indexOf(panel.dataset.snap);
+    if (tap && Math.abs(d.moved) < 6) { panel.dataset.snap = order[cur >= 2 ? 1 : cur + 1]; return; }
+    // nächster Rastpunkt in Zugrichtung
+    let best = order.reduce((a, k) => (Math.abs(H[k] - d.h) < Math.abs(H[a] - d.h) ? k : a), "min");
+    if (Math.abs(d.moved) > 30 && best === order[cur]) best = order[Math.max(0, Math.min(3, cur + (d.moved < 0 ? 1 : -1)))];
+    panel.dataset.snap = best;
+  };
+
+  grab.addEventListener("pointerdown", (e) => { if (!isMobile()) return; start(e.clientY); grab.setPointerCapture(e.pointerId); });
+  grab.addEventListener("pointermove", (e) => move(e.clientY));
+  grab.addEventListener("pointerup", () => end(true));
+  grab.addEventListener("pointercancel", () => end(false));
+
+  // Ziehen am Inhalt: nach unten, wenn ganz oben gescrollt; nach oben, solange nicht ganz offen
+  let ty0 = null, decided = false;
+  scroller.addEventListener("touchstart", (e) => { if (!isMobile()) return; ty0 = e.touches[0].clientY; decided = false; }, { passive: true });
+  scroller.addEventListener("touchmove", (e) => {
+    if (ty0 == null) return;
+    const y = e.touches[0].clientY, dy = y - ty0;
+    if (!decided) {
+      if (Math.abs(dy) < 6) return;
+      decided = true;
+      const atTop = scroller.scrollTop <= 0;
+      if ((dy > 0 && atTop) || (dy < 0 && panel.dataset.snap !== "full")) start(ty0);
+    }
+    if (drag) { e.preventDefault(); move(y); }
+  }, { passive: false });
+  scroller.addEventListener("touchend", () => { ty0 = null; end(false); });
+  scroller.addEventListener("touchcancel", () => { ty0 = null; end(false); });
+
+  scroller.addEventListener("click", (e) => {
+    if (isMobile() && (panel.dataset.snap === "min" || panel.dataset.snap === "peek") && !e.target.closest("button, a, input")) panel.dataset.snap = "half";
   });
 }
 
