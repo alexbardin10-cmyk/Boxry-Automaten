@@ -1,49 +1,49 @@
 // Datenschicht.
-// Demo-Modus: speichert im Browser (localStorage).
-// Später: gleiche Funktionen gegen Supabase (Tabellen machines, ratings,
-// photos) austauschen. Die Oberfläche ruft nur diese Funktionen auf.
+// Im Moment: speichert im Browser (localStorage). Gäste brauchen kein Konto;
+// jedes Gerät bekommt eine anonyme ID, damit es pro Automat nur eine
+// Bewertung und pro Wunsch nur eine Stimme gibt.
+// Später: dieselben Funktionen gegen eine gemeinsame Datenbank (z. B. Supabase)
+// austauschen, damit alle dieselben Standorte, Bewertungen und Wünsche sehen.
 
-import { SEED_MACHINES } from "./seed.js";
+import { SEED_MACHINES, SEED_OFFER } from "./seed.js";
 
-const KEY = "boxry.map.v1";
+const KEY = "boxry.map.v2";
+const DEVICE_KEY = "boxry.device";
 const MAX_PHOTOS = 5;
 
 function load() {
   try {
     const raw = localStorage.getItem(KEY);
-    if (raw) return JSON.parse(raw);
+    if (raw) return { wishes: [], offer: structuredClone(SEED_OFFER), ...JSON.parse(raw) };
   } catch (e) { /* privates Fenster o. ä. */ }
-  return { machines: structuredClone(SEED_MACHINES), ratings: {}, users: [] };
+  return { machines: structuredClone(SEED_MACHINES), ratings: {}, wishes: [], offer: structuredClone(SEED_OFFER) };
 }
 
 let db = load();
 
 function persist() {
-  try {
-    localStorage.setItem(KEY, JSON.stringify(db));
-    return true;
-  } catch (e) {
-    console.warn("Speichern fehlgeschlagen", e);
-    return false;
-  }
+  try { localStorage.setItem(KEY, JSON.stringify(db)); return true; }
+  catch (e) { console.warn("Speichern fehlgeschlagen", e); return false; }
 }
+
+function deviceId() {
+  try {
+    let id = localStorage.getItem(DEVICE_KEY);
+    if (!id) { id = "d-" + crypto.getRandomValues(new Uint32Array(2)).join(""); localStorage.setItem(DEVICE_KEY, id); }
+    return id;
+  } catch (e) { return "d-session"; }
+}
+const DEVICE = deviceId();
+
+const isAdmin = (u) => u && u.role === "admin";
 
 export const MAX_PHOTOS_PER_MACHINE = MAX_PHOTOS;
 
 export const store = {
-  async listMachines() {
-    return db.machines.map((m) => ({ ...m }));
-  },
+  async listMachines() { return db.machines.map((m) => ({ ...m })); },
 
-  async getMachine(id) {
-    const m = db.machines.find((x) => x.id === id);
-    return m ? { ...m } : null;
-  },
-
-  // Nur Admins (wird zusätzlich serverseitig per Row-Level-Security geprüft,
-  // sobald Supabase angebunden ist).
   async saveMachine(user, machine) {
-    if (!user || user.role !== "admin") throw new Error("Nur Admins können Automaten anlegen oder ändern.");
+    if (!isAdmin(user)) throw new Error("admin-only");
     const m = { ...machine, photos: (machine.photos || []).slice(0, MAX_PHOTOS) };
     if (!m.id) {
       m.id = slug(m.name) + "-" + Math.random().toString(36).slice(2, 6);
@@ -53,48 +53,74 @@ export const store = {
       const i = db.machines.findIndex((x) => x.id === m.id);
       if (i >= 0) db.machines[i] = m; else db.machines.push(m);
     }
-    if (!persist()) throw new Error("Speicher voll. Bitte weniger oder kleinere Fotos verwenden.");
+    if (!persist()) throw new Error("storage-full");
     return { ...m };
   },
 
   async deleteMachine(user, id) {
-    if (!user || user.role !== "admin") throw new Error("Nur Admins können Automaten löschen.");
+    if (!isAdmin(user)) throw new Error("admin-only");
     db.machines = db.machines.filter((m) => m.id !== id);
     for (const k of Object.keys(db.ratings)) if (k.startsWith(id + "|")) delete db.ratings[k];
     persist();
   },
 
-  // Eine Bewertung pro Nutzer und Automat. Erneutes Bewerten überschreibt.
-  async setRating(user, machineId, stars) {
-    if (!user) throw new Error("Bitte melde dich an, um zu bewerten.");
+  // Eine Bewertung pro Gerät und Automat. Erneutes Bewerten überschreibt.
+  async setRating(machineId, stars) {
     const s = Math.max(1, Math.min(5, Math.round(stars)));
-    db.ratings[machineId + "|" + user.id] = { stars: s, at: new Date().toISOString() };
-    persist();
-    return this.ratingSummary(machineId, user);
-  },
-
-  async removeRating(user, machineId) {
-    if (!user) return;
-    delete db.ratings[machineId + "|" + user.id];
+    db.ratings[machineId + "|" + DEVICE] = { stars: s, at: new Date().toISOString() };
     persist();
   },
-
-  ratingSummary(machineId, user) {
+  async removeRating(machineId) {
+    delete db.ratings[machineId + "|" + DEVICE];
+    persist();
+  },
+  ratingSummary(machineId) {
     let sum = 0, count = 0, mine = 0;
     for (const [k, v] of Object.entries(db.ratings)) {
-      const [mid, uid] = k.split("|");
+      const [mid, did] = k.split("|");
       if (mid !== machineId) continue;
       sum += v.stars; count++;
-      if (user && uid === user.id) mine = v.stars;
+      if (did === DEVICE) mine = v.stars;
     }
     return { avg: count ? sum / count : 0, count, mine };
   },
 
-  // Registrierte Demo-Konten (nur Demo-Modus)
-  users() { return db.users; },
-  addUser(u) { db.users.push(u); persist(); },
+  // Produktwünsche: jeder darf wünschen, eine Stimme pro Gerät und Wunsch.
+  wishes() {
+    return db.wishes
+      .map((w) => ({ ...w, votes: w.voters.length, mine: w.voters.includes(DEVICE) }))
+      .sort((a, b) => b.votes - a.votes || b.at.localeCompare(a.at));
+  },
+  addWish(product, machineId) {
+    const name = product.trim().slice(0, 80);
+    const existing = db.wishes.find((w) => w.product.toLowerCase() === name.toLowerCase() && (w.machineId || "") === (machineId || ""));
+    if (existing) { if (!existing.voters.includes(DEVICE)) existing.voters.push(DEVICE); }
+    else db.wishes.push({ id: "w" + Date.now(), product: name, machineId: machineId || "", voters: [DEVICE], at: new Date().toISOString() });
+    persist();
+  },
+  toggleVote(id) {
+    const w = db.wishes.find((x) => x.id === id);
+    if (!w) return;
+    const i = w.voters.indexOf(DEVICE);
+    if (i >= 0) w.voters.splice(i, 1); else w.voters.push(DEVICE);
+    if (!w.voters.length) db.wishes = db.wishes.filter((x) => x !== w);
+    persist();
+  },
+  deleteWish(user, id) {
+    if (!isAdmin(user)) return;
+    db.wishes = db.wishes.filter((x) => x.id !== id);
+    persist();
+  },
 
-  resetDemo() {
+  // QR-Rabatt
+  offer() { return { ...db.offer }; },
+  saveOffer(user, offer) {
+    if (!isAdmin(user)) throw new Error("admin-only");
+    db.offer = { ...offer };
+    persist();
+  },
+
+  resetLocal() {
     try { localStorage.removeItem(KEY); } catch (e) {}
     db = load();
   },

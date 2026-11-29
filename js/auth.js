@@ -1,14 +1,17 @@
-// Anmeldung und Rollen.
-// Rollen: "admin" (Gründer-Team: darf Automaten anlegen, ändern, Fotos
-// hochladen) und "user" (darf ansehen und bewerten).
-// Demo-Modus: Konten liegen im Browser. Später: Supabase Auth, die Rolle
-// steht dann in der Tabelle profiles und wird per Row-Level-Security
-// erzwungen, damit niemand die Rolle im Browser fälschen kann.
+// Zugang:
+//  - Gäste: alle, die den Link öffnen. Kein Konto, kein Login.
+//  - Admin: ein einziges Team-Konto (info@boxry.de). Nur damit kann man
+//    Standorte anlegen, bearbeiten, löschen und Fotos hochladen.
+//
+// Hinweis: Das Passwort liegt hier nur als SHA-256-Prüfsumme, nicht im Klartext.
+// Echten Schutz gibt es erst mit einer Datenbank mit serverseitiger Prüfung
+// (z. B. Supabase Auth + Row-Level-Security). Bis dahin speichert der Admin
+// ohnehin nur in seinem eigenen Browser.
 
-import { DEMO_USERS } from "./seed.js";
-import { store } from "./store.js";
+const ADMIN_EMAIL = "info@boxry.de";
+const ADMIN_PASSWORD_SHA256 = "4c52b8a588e5c8618d43f932eef3a1f7a71ed3e42a1150be7537ab3b1b4f3a94";
 
-const SESSION_KEY = "boxry.session.v1";
+const SESSION_KEY = "boxry.admin.v2";
 const listeners = new Set();
 let current = null;
 
@@ -17,14 +20,15 @@ try {
   if (raw) current = JSON.parse(raw);
 } catch (e) {}
 
-function allUsers() { return [...DEMO_USERS, ...store.users()]; }
-
-function publicUser(u) { return u ? { id: u.id, email: u.email, name: u.name, role: u.role } : null; }
+async function sha256(text) {
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
 
 function setCurrent(u) {
-  current = publicUser(u);
+  current = u;
   try {
-    if (current) localStorage.setItem(SESSION_KEY, JSON.stringify(current));
+    if (u) localStorage.setItem(SESSION_KEY, JSON.stringify(u));
     else localStorage.removeItem(SESSION_KEY);
   } catch (e) {}
   listeners.forEach((fn) => fn(current));
@@ -36,23 +40,9 @@ export const auth = {
   onChange(fn) { listeners.add(fn); return () => listeners.delete(fn); },
 
   async signIn(email, password) {
-    const u = allUsers().find((x) => x.email.toLowerCase() === String(email).trim().toLowerCase());
-    if (!u || u.password !== password) throw new Error("E-Mail oder Passwort stimmt nicht.");
-    setCurrent(u);
-    return current;
-  },
-
-  // Neue Konten sind immer normale Nutzer. Admin-Rechte vergibt nur das Team.
-  async signUp(name, email, password) {
-    email = String(email).trim();
-    if (!name.trim()) throw new Error("Bitte gib deinen Namen ein.");
-    if (!/^\S+@\S+\.\S+$/.test(email)) throw new Error("Bitte gib eine gültige E-Mail-Adresse ein.");
-    if (password.length < 6) throw new Error("Das Passwort braucht mindestens 6 Zeichen.");
-    if (allUsers().some((x) => x.email.toLowerCase() === email.toLowerCase()))
-      throw new Error("Für diese E-Mail gibt es schon ein Konto. Melde dich an.");
-    const u = { id: "u-" + Math.random().toString(36).slice(2, 10), email, password, name: name.trim(), role: "user" };
-    store.addUser(u);
-    setCurrent(u);
+    const ok = String(email).trim().toLowerCase() === ADMIN_EMAIL && (await sha256(password)) === ADMIN_PASSWORD_SHA256;
+    if (!ok) throw new Error("wrong");
+    setCurrent({ id: "admin", email: ADMIN_EMAIL, name: "Boxry Team", role: "admin" });
     return current;
   },
 

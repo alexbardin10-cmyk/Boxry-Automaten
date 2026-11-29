@@ -1,15 +1,15 @@
 <!doctype html>
-<html lang="de">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1">
   <title>Boxry Automaten</title>
-  <meta name="description" content="Alle Boxry Snack- und Getränkeautomaten auf einer Karte. Standort, Sortiment und Preise.">
+  <meta name="description" content="All Boxry snack and drink machines on one map. Locations, products and prices.">
   <meta name="theme-color" content="#ffffff">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="Boxry">
   <meta property="og:title" content="Boxry Automaten">
-  <meta property="og:description" content="Finde den nächsten Boxry Automaten. Be sporty. Be smart. Be Boxry.">
+  <meta property="og:description" content="Find the nearest Boxry machine. Be sporty. Be smart. Be Boxry.">
   <meta property="og:image" content="assets/icon-512.png">
   <link rel="icon" type="image/png" href="assets/favicon.png">
   <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
@@ -21,41 +21,42 @@
   <link rel="stylesheet" href="styles.css">
   <script src="config.js"></script>
   <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+  <script src="js/vendor/qrcode.js"></script>
 </head>
 <body>
-  <div id="map" class="map" aria-label="Karte mit Boxry Automaten"></div>
+  <div id="map" class="map" aria-label="Map"></div>
 
   <!-- Suche + Konto -->
   <header class="topbar">
     <div class="search" id="search">
       <img class="search-mark" src="assets/favicon.png" alt="Boxry" width="28" height="28">
-      <label class="sr-only" for="search-input">Stadt, Adresse oder Automat suchen</label>
-      <input id="search-input" type="search" placeholder="Stadt oder Adresse suchen" autocomplete="off" enterkeyhint="search">
-      <button class="icon-btn search-clear" id="search-clear" type="button" aria-label="Suche leeren" hidden>
+      <label class="sr-only" for="search-input" data-i18n="search.placeholder"></label>
+      <input id="search-input" type="search" placeholder="" autocomplete="off" enterkeyhint="search">
+      <button class="icon-btn search-clear" id="search-clear" type="button" aria-label="" hidden>
         <svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17"/></svg>
       </button>
     </div>
-    <button class="avatar-btn" id="account-btn" type="button" aria-label="Konto">
-      <svg viewBox="0 0 24 24"><circle cx="12" cy="8.5" r="3.8"/><path d="M4.5 20c1.4-3.6 4.2-5.4 7.5-5.4s6.1 1.8 7.5 5.4"/></svg>
+    <button class="avatar-btn" id="account-btn" type="button" aria-label="Menu">
+      <svg viewBox="0 0 24 24"><path d="M5 8h14M5 12h14M5 16h14"/></svg>
     </button>
     <div class="search-results" id="search-results" role="listbox" hidden></div>
   </header>
 
   <!-- Kartensteuerung -->
-  <div class="map-controls" aria-label="Kartensteuerung">
+  <div class="map-controls" >
     <div class="control-group">
-      <button type="button" class="ctl" id="zoom-in" aria-label="Hineinzoomen"><svg viewBox="0 0 24 24"><path d="M12 6v12M6 12h12"/></svg></button>
-      <button type="button" class="ctl" id="zoom-out" aria-label="Herauszoomen"><svg viewBox="0 0 24 24"><path d="M6 12h12"/></svg></button>
+      <button type="button" class="ctl" id="zoom-in" aria-label="Zoom in"><svg viewBox="0 0 24 24"><path d="M12 6v12M6 12h12"/></svg></button>
+      <button type="button" class="ctl" id="zoom-out" aria-label="Zoom out"><svg viewBox="0 0 24 24"><path d="M6 12h12"/></svg></button>
     </div>
     <div class="control-group">
-      <button type="button" class="ctl" id="locate" aria-label="Mein Standort"><svg viewBox="0 0 24 24"><path d="M20 4L4 11l7 2 2 7z"/></svg></button>
+      <button type="button" class="ctl" id="locate" aria-label="My location"><svg viewBox="0 0 24 24"><path d="M20 4L4 11l7 2 2 7z"/></svg></button>
     </div>
   </div>
 
-  <!-- Plus: nur für Admins sichtbar -->
+  <!-- Plus: nur für den Admin sichtbar -->
   <button type="button" class="fab" id="fab-add" hidden>
     <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
-    <span>Automat hinzufügen</span>
+    <span data-i18n="fab"></span>
   </button>
 
   <!-- Seitenleiste (Desktop) / Bottom-Sheet (Handy) -->
@@ -70,11 +71,31 @@
   <!-- Auswahl-Modus für Standort -->
   <div class="pick-banner" id="pick-banner" hidden>
     <div>
-      <strong>Standort festlegen</strong>
-      <span>Tippe auf die Karte oder zieh den Pin an die genaue Stelle.</span>
+      <strong data-i18n="pick.title"></strong>
+      <span data-i18n="pick.text"></span>
     </div>
-    <button type="button" class="btn btn-dark" id="pick-done">Fertig</button>
+    <button type="button" class="btn btn-dark" id="pick-done" data-i18n="pick.done"></button>
   </div>
+
+  <!-- Seiten: QR-Rabatt und Produktwünsche -->
+  <main class="page" id="page-qr" hidden></main>
+  <main class="page" id="page-wishes" hidden></main>
+
+  <!-- Leiste unten -->
+  <nav class="tabbar" id="tabbar">
+    <button type="button" class="tab" data-tab="qr">
+      <svg viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="6.5" height="6.5" rx="1.2"/><rect x="14" y="3.5" width="6.5" height="6.5" rx="1.2"/><rect x="3.5" y="14" width="6.5" height="6.5" rx="1.2"/><path d="M14 14h2.5v2.5H14zM18 18h2.5v2.5H18zM18 14h2.5M14 18v2.5"/></svg>
+      <span data-i18n="tab.qr"></span>
+    </button>
+    <button type="button" class="tab" data-tab="locations" aria-current="page">
+      <svg viewBox="0 0 24 24"><path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 1 1 13 0c0 5.4-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.4"/></svg>
+      <span data-i18n="tab.locations"></span>
+    </button>
+    <button type="button" class="tab" data-tab="wishes">
+      <svg viewBox="0 0 24 24"><path d="M12 20s-7.5-4.4-7.5-10A4.3 4.3 0 0 1 12 7.4 4.3 4.3 0 0 1 19.5 10c0 5.6-7.5 10-7.5 10z"/></svg>
+      <span data-i18n="tab.wishes"></span>
+    </button>
+  </nav>
 
   <!-- Dialoge -->
   <div class="modal" id="modal" hidden>

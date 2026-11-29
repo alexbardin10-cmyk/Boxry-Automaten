@@ -3,13 +3,18 @@ import { store, MAX_PHOTOS_PER_MACHINE } from "./store.js";
 import { auth } from "./auth.js";
 import { geocode } from "./geocode.js";
 import { vendon } from "./vendon.js";
+import { t, tn, tx, getLang, setLang, LANGUAGES, locale } from "./i18n.js";
 
 const cfg = window.BOXRY_CONFIG;
 const $ = (s, r = document) => r.querySelector(s);
 const isMobile = () => matchMedia("(max-width: 760px)").matches;
 
-const CATEGORIES = { snacks: "Snacks", getraenke: "Getränke", kombi: "Snacks & Getränke" };
-const PRODUCT_GROUPS = ["Getränke", "Snacks", "Protein & Fitness", "Sonstiges"];
+const CATEGORY_KEYS = ["snacks", "getraenke", "kombi"];
+const PRODUCT_GROUPS = ["drinks", "snacks", "protein", "other"];
+// Ältere Einträge mit deutschen Gruppennamen weiter unterstützen
+const GROUP_ALIASES = { "Getränke": "drinks", "Snacks": "snacks", "Protein & Fitness": "protein", "Sonstiges": "other" };
+const groupKey = (g) => GROUP_ALIASES[g] || g || "other";
+const catLabel = (c) => t("cat." + (c || "kombi"));
 
 const I = {
   back: '<svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>',
@@ -34,45 +39,58 @@ const I = {
   locate: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2.5V5M12 19v2.5M2.5 12H5M19 12h2.5"/><circle cx="12" cy="12" r="7"/></svg>',
 };
 
-const state = {
-  machines: [],
-  filter: "all",
-  selectedId: null,
-  map: null,
-};
 
-const euro = new Intl.NumberFormat("de-DE", { style: "currency", currency: "EUR" });
-const num1 = new Intl.NumberFormat("de-DE", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+I.heart = '<svg viewBox="0 0 24 24"><path d="M12 20s-7.5-4.4-7.5-10A4.3 4.3 0 0 1 12 7.4 4.3 4.3 0 0 1 19.5 10c0 5.6-7.5 10-7.5 10z"/></svg>';
+I.lock = '<svg viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="10" rx="2"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5"/></svg>';
+I.globe = '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.5 2.6 3.6 5.4 3.6 8.5s-1.1 5.9-3.6 8.5c-2.5-2.6-3.6-5.4-3.6-8.5s1.1-5.9 3.6-8.5z"/></svg>';
+
+const state = { machines: [], filter: "all", selectedId: null, map: null, tab: "locations" };
+
+const euro = () => new Intl.NumberFormat(locale(), { style: "currency", currency: "EUR" });
+const num1 = () => new Intl.NumberFormat(locale(), { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 
 // ============================================================ Start
 init();
 
 async function init() {
+  applyStaticText();
   state.machines = await store.listMachines();
-
   try {
     state.map = await createMap($("#map"), {
       center: cfg.START_CENTER,
       zoom: cfg.START_ZOOM,
       onMapClick: handleMapClick,
-      onMoveEnd: () => { if (!state.selectedId) renderList(); },
+      onMoveEnd: () => { if (!state.selectedId && state.tab === "locations") renderList(); },
     });
   } catch (e) {
     console.error(e);
-    toast("Die Karte konnte nicht geladen werden.");
+    toast(t("toast.mapErr"));
   }
   refreshMarkers();
   bindChrome();
-  renderAccountButton();
-  auth.onChange(() => { renderAccountButton(); rerender(); });
+  renderAdminUi();
+  auth.onChange(() => { renderAdminUi(); rerender(); });
+  routeFromHash();
+}
 
-  const fromHash = location.hash.match(/^#automat-(.+)$/);
-  if (fromHash && state.machines.some((m) => m.id === fromHash[1])) openDetail(fromHash[1], { fly: true });
-  else renderList();
+function routeFromHash() {
+  const h = location.hash.slice(1);
+  const m = h.match(/^automat-(.+)$/);
+  if (h === "qr" || h === "wishes") return showTab(h);
+  if (m && state.machines.some((x) => x.id === m[1])) { showTab("locations", true); return openDetail(m[1], { fly: true }); }
+  showTab("locations", true);
+  renderList();
+}
+
+function applyStaticText() {
+  document.querySelectorAll("[data-i18n]").forEach((el) => (el.textContent = t(el.dataset.i18n)));
+  $("#search-input").placeholder = t("search.placeholder");
+  $("#search-clear").setAttribute("aria-label", t("search.clear"));
+  $("#account-btn").setAttribute("aria-label", t("menu"));
 }
 
 function refreshMarkers() {
-  state.map?.setMachines(filtered(), (id) => openDetail(id, { fly: true }));
+  state.map?.setMachines(filtered(), (id) => { showTab("locations"); openDetail(id, { fly: true }); });
 }
 
 function filtered() {
@@ -80,9 +98,34 @@ function filtered() {
 }
 
 function rerender() {
-  $("#fab-add").hidden = !auth.isAdmin();
+  applyStaticText();
+  if (state.tab === "qr") return renderQr();
+  if (state.tab === "wishes") return renderWishes();
   if (state.selectedId) renderDetail(state.machines.find((m) => m.id === state.selectedId));
   else renderList();
+}
+
+function renderAdminUi() {
+  const admin = auth.isAdmin();
+  $("#fab-add").hidden = !admin;
+  $("#account-btn").classList.toggle("is-admin", admin);
+  $("#account-btn").classList.toggle("is-in", admin);
+}
+
+// ============================================================ Tabs
+function showTab(tab, silent) {
+  state.tab = tab;
+  document.querySelectorAll(".tab").forEach((b) => { if (b.dataset.tab === tab) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current"); });
+  $("#page-qr").hidden = tab !== "qr";
+  $("#page-wishes").hidden = tab !== "wishes";
+  document.body.classList.toggle("on-page", tab !== "locations");
+  if (tab === "qr") { renderQr(); setHash("qr"); }
+  else if (tab === "wishes") { renderWishes(); setHash("wishes"); }
+  else if (!silent) { setHash(state.selectedId ? "automat-" + state.selectedId : ""); state.map?.resize(); if (!state.selectedId) renderList(); }
+}
+
+function setHash(h) {
+  history.replaceState(null, "", h ? "#" + h : location.pathname + location.search);
 }
 
 // ============================================================ Liste
@@ -95,24 +138,22 @@ function renderList() {
   const center = state.map?.center() || cfg.START_CENTER;
   inView.sort((a, b) => dist(center, a) - dist(center, b));
 
-  const chips = [["all", "Alle"], ["snacks", "Snacks"], ["getraenke", "Getränke"]]
-    .map(([k, l]) => `<button type="button" class="chip" data-filter="${k}" aria-pressed="${state.filter === k}">${l}</button>`).join("");
-
-  const title = inView.length === 1 ? "1 Automat in der Nähe" : `${inView.length} Automaten in der Nähe`;
+  const chips = [["all", "filter.all"], ["snacks", "filter.snacks"], ["getraenke", "filter.drinks"]]
+    .map(([k, l]) => `<button type="button" class="chip" data-filter="${k}" aria-pressed="${state.filter === k}">${t(l)}</button>`).join("");
 
   view.innerHTML = `
     <div class="list-head">
       <div>
-        <h1 class="list-title">${inView.length ? title : "Boxry Automaten"}</h1>
-        <p class="list-sub">${inView.length ? "Im aktuellen Kartenausschnitt" : "Hier steht noch kein Automat"}</p>
+        <h1 class="list-title">${inView.length ? tn("list.near", inView.length) : t("list.title")}</h1>
+        <p class="list-sub">${inView.length ? t("list.inView") : t("list.noneHere")}</p>
       </div>
     </div>
-    <div class="chips" role="group" aria-label="Filter">${chips}</div>
+    <div class="chips" role="group">${chips}</div>
     ${inView.length ? `<div class="cards">${inView.map(cardHtml).join("")}</div>` : `
       <div class="empty">
-        <strong>Kein Automat in diesem Bereich</strong>
-        <span>Boxry wächst. Insgesamt gibt es ${all.length} ${all.length === 1 ? "Standort" : "Standorte"}.</span>
-        <button type="button" class="btn btn-dark btn-sm" id="show-all">Alle Standorte zeigen</button>
+        <strong>${t("list.emptyTitle")}</strong>
+        <span>${tn("list.emptyText", all.length)}</span>
+        <button type="button" class="btn btn-dark btn-sm" id="show-all">${t("list.showAll")}</button>
       </div>`}
   `;
   view.querySelectorAll("[data-filter]").forEach((b) => b.addEventListener("click", () => {
@@ -123,7 +164,7 @@ function renderList() {
 }
 
 function cardHtml(m) {
-  const r = store.ratingSummary(m.id, auth.user());
+  const r = store.ratingSummary(m.id);
   return `
   <button type="button" class="card" data-open="${esc(m.id)}">
     <div class="card-thumb">${m.photos?.[0] ? `<img src="${m.photos[0]}" alt="">` : placeholderArt()}</div>
@@ -131,9 +172,9 @@ function cardHtml(m) {
       <div class="card-title">${esc(m.name)}</div>
       <div class="card-addr">${esc(m.street)}, ${esc(m.city)}</div>
       <div class="card-meta">
-        <span class="tag">${CATEGORIES[m.category] || "Automat"}</span>
-        ${r.count ? `<span class="rating-inline">${I.star}${num1.format(r.avg)}</span>` : `<span style="color:var(--muted)">Neu</span>`}
-        <span class="dot-sep"></span><span>${(m.products || []).length} Produkte</span>
+        <span class="tag">${catLabel(m.category)}</span>
+        ${r.count ? `<span class="rating-inline">${I.star}${num1().format(r.avg)}</span>` : `<span style="color:var(--muted)">${t("new")}</span>`}
+        <span class="dot-sep"></span><span>${t("products.n", { n: (m.products || []).length })}</span>
       </div>
     </div>
   </button>`;
@@ -144,7 +185,7 @@ function placeholderArt() { return `<div class="placeholder-art">${I.machine}</d
 function fitAll() {
   const all = filtered();
   if (!all.length || !state.map) return;
-  if (all.length === 1) { state.map.flyTo({ lat: all[0].lat, lng: all[0].lng, zoom: 14 }); return; }
+  if (all.length === 1) { state.map.flyTo({ lat: all[0].lat, lng: all[0].lng, zoom: 14 }, mapPadding()); return; }
   const lats = all.map((m) => m.lat), lngs = all.map((m) => m.lng);
   state.map.fitBounds([[Math.min(...lngs), Math.min(...lats)], [Math.max(...lngs), Math.max(...lats)]], mapPadding());
 }
@@ -152,7 +193,7 @@ function fitAll() {
 function mapPadding() {
   return isMobile()
     ? { top: 90, bottom: Math.round(innerHeight * 0.5), left: 40, right: 40 }
-    : { top: 60, bottom: 60, left: 408 + 60, right: 80 };
+    : { top: 60, bottom: 110, left: 408 + 60, right: 80 };
 }
 
 // ============================================================ Detail
@@ -161,7 +202,7 @@ function openDetail(id, { fly } = {}) {
   if (!m) return;
   state.selectedId = id;
   state.map?.select(id);
-  history.replaceState(null, "", "#automat-" + id);
+  setHash("automat-" + id);
   renderDetail(m);
   setSnap(isMobile() ? "half" : null);
   if (fly && state.map) state.map.flyTo({ lat: m.lat, lng: m.lng, zoom: 15.5 }, mapPadding());
@@ -170,7 +211,7 @@ function openDetail(id, { fly } = {}) {
 function closeDetail() {
   state.selectedId = null;
   state.map?.select(null);
-  history.replaceState(null, "", location.pathname + location.search);
+  setHash("");
   renderList();
   setSnap("peek");
 }
@@ -180,80 +221,75 @@ function renderDetail(m) {
   const view = $("#view-detail");
   $("#view-list").hidden = true;
   view.hidden = false;
-  const user = auth.user();
-  const r = store.ratingSummary(m.id, user);
+  const r = store.ratingSummary(m.id);
   const photos = m.photos || [];
   const addr = `${m.street}, ${m.zip} ${m.city}`.replace(/\s+,/, ",");
+  const hint = tx(m.locationHint), hours = tx(m.hours), desc = tx(m.description);
 
   view.innerHTML = `
     <div class="detail-top">
-      <button type="button" class="back-btn" id="d-back">${I.back}Alle Automaten</button>
-      <button type="button" class="round-btn" id="d-share" aria-label="Link teilen">${I.share}</button>
+      <button type="button" class="back-btn" id="d-back">${I.back}${t("d.back")}</button>
+      <button type="button" class="round-btn" id="d-share" aria-label="${t("d.share")}">${I.share}</button>
     </div>
 
     <div class="gallery">
       ${photos.length ? `
-        <div class="gallery-track" id="g-track">${photos.map((p, i) => `<img src="${p}" alt="Foto ${i + 1} von ${esc(m.name)}" loading="lazy">`).join("")}</div>
+        <div class="gallery-track" id="g-track">${photos.map((p, i) => `<img src="${p}" alt="${esc(m.name)} ${i + 1}" loading="lazy">`).join("")}</div>
         ${photos.length > 1 ? `<div class="gallery-count" id="g-count">1 / ${photos.length}</div>` : ""}
-      ` : `${placeholderArt()}<span class="gallery-note">${auth.isAdmin() ? "Noch keine Fotos. Über „Bearbeiten“ bis zu 5 hinzufügen." : "Fotos folgen"}</span>`}
+      ` : `${placeholderArt()}<span class="gallery-note">${auth.isAdmin() ? t("d.noPhotosAdmin") : t("d.photosSoon")}</span>`}
     </div>
 
     <h1 class="d-title">${esc(m.name)}</h1>
     <div class="d-sub">
-      <span class="tag">${CATEGORIES[m.category] || "Automat"}</span>
-      ${r.count ? `<span class="rating-inline">${I.star}${num1.format(r.avg)}</span><span style="color:var(--muted)">(${r.count})</span>` : ""}
+      <span class="tag">${catLabel(m.category)}</span>
+      ${r.count ? `<span class="rating-inline">${I.star}${num1().format(r.avg)}</span><span style="color:var(--muted)">(${r.count})</span>` : ""}
       <span class="dot-sep"></span><span>${esc(m.city)}</span>
     </div>
 
     <div class="d-actions">
       <button type="button" class="btn btn-dark btn-lg btn-block btn-sortiment" id="d-sortiment">
-        ${I.basket}<span>Sortiment & Preise</span><span class="count">${(m.products || []).length}</span>${I.chevron}
+        ${I.basket}<span>${t("d.sortiment")}</span><span class="count">${(m.products || []).length}</span>${I.chevron}
       </button>
       <div class="d-actions-row">
-        <a class="btn btn-soft" href="https://www.google.com/maps/dir/?api=1&destination=${m.lat},${m.lng}" target="_blank" rel="noopener">${I.route}Route</a>
-        <button type="button" class="btn btn-soft" id="d-copy">${I.pin}Adresse kopieren</button>
+        <a class="btn btn-soft" href="https://www.google.com/maps/dir/?api=1&destination=${m.lat},${m.lng}" target="_blank" rel="noopener">${I.route}${t("d.route")}</a>
+        <button type="button" class="btn btn-soft" id="d-copy">${I.pin}${t("d.copyAddr")}</button>
       </div>
     </div>
 
     <div class="d-section">
-      <h2 class="d-h">Standort</h2>
+      <h2 class="d-h">${t("d.location")}</h2>
       <div class="info-row">${I.pin}<div class="info-main"><strong>${esc(m.street)}</strong><span>${esc(m.zip)} ${esc(m.city)}</span></div></div>
-      ${m.locationHint ? `<div class="info-row">${I.door}<div class="info-main"><strong>${esc(m.locationHint)}</strong><span>So findest du ihn</span></div></div>` : ""}
-      ${m.hours ? `<div class="info-row">${I.clock}<div class="info-main"><strong>${esc(m.hours)}</strong><span>Zugang zum Automaten</span></div></div>` : ""}
+      ${hint ? `<div class="info-row">${I.door}<div class="info-main"><strong>${esc(hint)}</strong><span>${t("d.howToFind")}</span></div></div>` : ""}
+      ${hours ? `<div class="info-row">${I.clock}<div class="info-main"><strong>${esc(hours)}</strong><span>${t("d.access")}</span></div></div>` : ""}
     </div>
 
-    ${m.description ? `<div class="d-section"><h2 class="d-h">Über diesen Automaten</h2><p class="d-desc">${esc(m.description)}</p></div>` : ""}
+    ${desc ? `<div class="d-section"><h2 class="d-h">${t("d.about")}</h2><p class="d-desc">${esc(desc)}</p></div>` : ""}
 
     <div class="d-section">
-      <h2 class="d-h">Bewertungen</h2>
+      <h2 class="d-h">${t("d.ratings")}</h2>
       <div class="rate-box">
         <div class="rate-summary">
-          <span class="rate-big">${r.count ? num1.format(r.avg) : "–"}</span>
+          <span class="rate-big">${r.count ? num1().format(r.avg) : "–"}</span>
           <div>
             <div class="stars-static">${starsStatic(r.avg)}</div>
-            <div class="rate-meta">${r.count ? `${r.count} ${r.count === 1 ? "Bewertung" : "Bewertungen"}` : "Noch keine Bewertungen"}</div>
+            <div class="rate-meta">${r.count ? tn("d.rating", r.count) : t("d.noRatings")}</div>
           </div>
         </div>
-        ${user ? `
-          <div class="field-label">${r.mine ? "Deine Bewertung" : "Wie gefällt dir dieser Automat?"}</div>
-          <div class="stars-input" role="radiogroup" aria-label="Deine Bewertung">
-            ${[1, 2, 3, 4, 5].map((n) => `<button type="button" class="star-btn${n <= r.mine ? " on" : ""}" data-star="${n}" role="radio" aria-checked="${n === r.mine}" aria-label="${n} von 5 Sternen">${I.star}</button>`).join("")}
-          </div>
-          <div class="rate-hint">${r.mine ? `Du kannst deine Bewertung jederzeit ändern. <button type="button" class="link-btn" id="d-unrate">Entfernen</button>` : "Eine Bewertung pro Person. Du kannst sie später ändern."}</div>
-        ` : `
-          <div class="rate-hint">Melde dich an, um diesen Automaten zu bewerten.</div>
-          <button type="button" class="btn btn-ghost btn-sm" id="d-login" style="justify-self:start">Anmelden</button>
-        `}
+        <div class="field-label">${r.mine ? t("d.yourRating") : t("d.rateQ")}</div>
+        <div class="stars-input" role="radiogroup" aria-label="${t("d.yourRating")}">
+          ${[1, 2, 3, 4, 5].map((n) => `<button type="button" class="star-btn${n <= r.mine ? " on" : ""}" data-star="${n}" role="radio" aria-checked="${n === r.mine}" aria-label="${t("d.stars", { n })}">${I.star}</button>`).join("")}
+        </div>
+        <div class="rate-hint">${r.mine ? `${t("d.rateHintMine")} <button type="button" class="link-btn" id="d-unrate">${t("d.remove")}</button>` : t("d.rateHint")}</div>
       </div>
     </div>
 
     ${auth.isAdmin() ? `
     <div class="d-section">
-      <h2 class="d-h">Verwaltung</h2>
+      <h2 class="d-h">${t("d.admin")}</h2>
       <div class="admin-bar">
         <span class="badge-admin">ADMIN</span>
-        <button type="button" class="btn btn-soft btn-sm" id="d-edit">${I.edit}Bearbeiten</button>
-        <button type="button" class="btn btn-danger btn-sm" id="d-del">${I.trash}Löschen</button>
+        <button type="button" class="btn btn-soft btn-sm" id="d-edit">${I.edit}${t("d.edit")}</button>
+        <button type="button" class="btn btn-danger btn-sm" id="d-del">${I.trash}${t("d.delete")}</button>
       </div>
       <div id="d-confirm"></div>
     </div>` : ""}
@@ -261,26 +297,25 @@ function renderDetail(m) {
 
   $("#d-back").onclick = closeDetail;
   $("#d-sortiment").onclick = () => openSortiment(m);
-  $("#d-copy").onclick = () => copyText(addr, "Adresse kopiert");
-  $("#d-share").onclick = () => copyText(location.href.split("#")[0] + "#automat-" + m.id, "Link zum Automaten kopiert");
-  $("#d-login")?.addEventListener("click", () => openAccount());
-  $("#d-unrate")?.addEventListener("click", async () => { await store.removeRating(user, m.id); renderDetail(m); toast("Bewertung entfernt"); });
+  $("#d-copy").onclick = () => copyText(addr, t("d.addrCopied"));
+  $("#d-share").onclick = () => copyText(location.href.split("#")[0] + "#automat-" + m.id, t("d.linkCopied"));
+  $("#d-unrate")?.addEventListener("click", async () => { await store.removeRating(m.id); renderDetail(m); toast(t("d.ratingRemoved")); });
   view.querySelectorAll("[data-star]").forEach((b) => b.addEventListener("click", async () => {
     const had = r.mine;
-    await store.setRating(user, m.id, +b.dataset.star);
+    await store.setRating(m.id, +b.dataset.star);
     renderDetail(m);
-    toast(had ? "Bewertung geändert" : "Danke für deine Bewertung");
+    toast(had ? t("d.ratingChanged") : t("d.ratingThanks"));
   }));
   $("#d-edit")?.addEventListener("click", () => openEditor(m));
   $("#d-del")?.addEventListener("click", () => {
-    $("#d-confirm").innerHTML = `<div class="confirm" style="margin-top:12px"><p>„${esc(m.name)}“ endgültig löschen?</p>
-      <div class="admin-bar"><button type="button" class="btn btn-danger btn-sm" id="d-del-yes" style="background:var(--danger);color:#fff">Ja, löschen</button>
-      <button type="button" class="btn btn-soft btn-sm" id="d-del-no">Abbrechen</button></div></div>`;
+    $("#d-confirm").innerHTML = `<div class="confirm" style="margin-top:12px"><p>${t("d.deleteQ", { name: esc(m.name) })}</p>
+      <div class="admin-bar"><button type="button" class="btn btn-danger btn-sm" id="d-del-yes" style="background:var(--danger);color:#fff">${t("d.deleteYes")}</button>
+      <button type="button" class="btn btn-soft btn-sm" id="d-del-no">${t("d.cancel")}</button></div></div>`;
     $("#d-del-no").onclick = () => ($("#d-confirm").innerHTML = "");
     $("#d-del-yes").onclick = async () => {
       await store.deleteMachine(auth.user(), m.id);
       state.machines = await store.listMachines();
-      refreshMarkers(); closeDetail(); toast("Automat gelöscht");
+      refreshMarkers(); closeDetail(); toast(t("d.deleted"));
     };
   });
 
@@ -300,42 +335,42 @@ function starsStatic(avg) {
 
 // ============================================================ Sortiment
 async function openSortiment(m) {
-  const products = m.products || [];
+  const products = (m.products || []).map((p) => ({ ...p, group: groupKey(p.group) }));
   const groups = PRODUCT_GROUPS.filter((g) => products.some((p) => p.group === g));
   let live = null;
   if (vendon.isConnected() && m.vendonId) {
     try { live = await vendon.fetchLive(m.vendonId); } catch (e) { console.warn(e); }
   }
-  const liveBySku = new Map((live?.products || []).map((p) => [p.name, p]));
-  let active = "Alle";
+  const liveByName = new Map((live?.products || []).map((p) => [p.name, p]));
+  let active = "all";
 
   const body = () => {
-    const shown = active === "Alle" ? groups : [active];
+    const shown = active === "all" ? groups : [active];
     return `
-      ${live ? `<div class="vendon-note"><div class="vi">${I.live}</div><div><strong>Live aus dem Automaten</strong><span>Stand ${new Date(live.updatedAt).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })} Uhr</span></div></div>`
-      : `<div class="vendon-note"><div class="vi">${I.live}</div><div><strong>Live-Bestand folgt</strong><span>Bald siehst du hier, wie viele Stück noch im Automaten sind. Die Anbindung an unser Telemetrie-System ist in Arbeit.</span></div></div>`}
-      ${groups.length > 1 ? `<div class="seg">${["Alle", ...groups].map((g) => `<button type="button" class="chip" data-g="${esc(g)}" aria-pressed="${g === active}">${esc(g)}</button>`).join("")}</div>` : ""}
+      ${live ? `<div class="vendon-note"><div class="vi">${I.live}</div><div><strong>${t("s.liveTitle")}</strong><span>${t("s.liveAt", { time: new Date(live.updatedAt).toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" }) })}</span></div></div>`
+      : `<div class="vendon-note"><div class="vi">${I.live}</div><div><strong>${t("s.soonTitle")}</strong><span>${t("s.soonText")}</span></div></div>`}
+      ${groups.length > 1 ? `<div class="seg">${["all", ...groups].map((g) => `<button type="button" class="chip" data-g="${g}" aria-pressed="${g === active}">${g === "all" ? t("s.all") : t("grp." + g)}</button>`).join("")}</div>` : ""}
       ${products.length ? shown.map((g) => `
         <div class="p-group">
-          <h3>${esc(g)}</h3>
+          <h3>${t("grp." + g)}</h3>
           ${products.filter((p) => p.group === g).map((p) => {
-            const l = liveBySku.get(p.name);
+            const l = liveByName.get(p.name);
             const price = l?.price ?? p.price;
             return `<div class="p-row">
               <div><div class="p-name">${esc(p.name)}</div>
                 <div class="p-size">${esc(p.size || "")}${stockHtml(l)}</div></div>
-              <div class="p-price">${euro.format(price)}</div>
+              <div class="p-price">${euro().format(price)}</div>
             </div>`;
           }).join("")}
-        </div>`).join("") : `<div class="empty"><strong>Noch kein Sortiment hinterlegt</strong></div>`}
-      <p class="fine">Preise inkl. MwSt. ${live ? "" : "Aktuelle Preise am Automaten können abweichen."}</p>
+        </div>`).join("") : `<div class="empty"><strong>${t("s.empty")}</strong></div>`}
+      <p class="fine">${live ? t("s.fineLive") : t("s.fine")}</p>
     `;
   };
 
   const card = openModal(`
     <div class="m-head">
-      <div class="titles"><h2 id="modal-title">Sortiment</h2><p>${esc(m.name)} · ${products.length} Produkte</p></div>
-      <button type="button" class="round-btn" data-close aria-label="Schließen">${I.close}</button>
+      <div class="titles"><h2 id="modal-title">${t("s.title")}</h2><p>${t("s.count", { name: esc(m.name), n: products.length })}</p></div>
+      <button type="button" class="round-btn" data-close aria-label="${t("close")}">${I.close}</button>
     </div>
     <div class="m-body" id="s-body">${body()}</div>
   `);
@@ -348,105 +383,193 @@ async function openSortiment(m) {
 function stockHtml(l) {
   if (!l) return "";
   const cls = l.stock <= 0 ? "out" : l.stock <= 2 ? "low" : "ok";
-  const txt = l.stock <= 0 ? "Ausverkauft" : `${l.stock} verfügbar`;
+  const txt = l.stock <= 0 ? t("s.soldOut") : t("s.left", { n: l.stock });
   return `<span class="stock ${cls}"><i></i>${txt}</span>`;
 }
 
-// ============================================================ Konto
-function renderAccountButton() {
-  const u = auth.user();
-  const b = $("#account-btn");
-  b.className = "avatar-btn" + (u ? (u.role === "admin" ? " is-in is-admin" : " is-in") : "");
-  b.innerHTML = u ? esc((u.name || u.email)[0].toUpperCase()) : I.user;
-  b.setAttribute("aria-label", u ? `Konto von ${u.name}` : "Anmelden");
-  $("#fab-add").hidden = !auth.isAdmin();
+// ============================================================ QR-Rabatt
+function renderQr() {
+  const o = store.offer();
+  const code = o.code || "BOXRY";
+  const url = location.href.split("#")[0] + "#qr";
+  let qrSvg = "";
+  try {
+    const qr = window.qrcode(0, "M");
+    qr.addData(code);
+    qr.make();
+    qrSvg = qr.createSvgTag({ cellSize: 6, margin: 0, scalable: true });
+  } catch (e) { qrSvg = ""; }
+
+  $("#page-qr").innerHTML = `
+    <div class="page-inner">
+      <div class="page-head"><img src="assets/wordmark.png" alt="Boxry">${langButton()}</div>
+      <div>
+        <div class="eyebrow">${t("qr.eyebrow")}</div>
+        <h1>${t("qr.title")}</h1>
+      </div>
+      <p class="lead">${t("qr.text")}</p>
+      <div class="ticket">
+        <div class="ticket-top">
+          <div class="big">${esc(tx(o.title))}</div>
+          <div class="small">${esc(tx(o.sub))}</div>
+        </div>
+        <div class="ticket-cut"></div>
+        <div class="ticket-qr">
+          <div class="qr-box" role="img" aria-label="QR code ${esc(code)}">${qrSvg}</div>
+          <div class="code-pill"><code>${esc(code)}</code><button type="button" id="qr-copy">${t("qr.copy")}</button></div>
+        </div>
+      </div>
+      <div class="sheet">
+        <h2 class="d-h">${t("qr.how")}</h2>
+        <ol class="steps">
+          <li><b>1</b><span>${t("qr.step1")}</span></li>
+          <li><b>2</b><span>${t("qr.step2")}</span></li>
+          <li><b>3</b><span>${t("qr.step3")}</span></li>
+        </ol>
+      </div>
+      <p class="fine" style="margin:0">${t("qr.example")}</p>
+      ${auth.isAdmin() ? `
+      <div class="sheet form">
+        <div class="admin-bar"><span class="badge-admin">ADMIN</span><strong>${t("qr.edit")}</strong></div>
+        <div class="field"><label for="qr-t">${t("qr.offerTitle")}</label><input class="input" id="qr-t" value="${esc(tx(o.title))}"></div>
+        <div class="field"><label for="qr-s">${t("qr.offerSub")}</label><input class="input" id="qr-s" value="${esc(tx(o.sub))}"></div>
+        <div class="field"><label for="qr-c">${t("qr.code")}</label><input class="input" id="qr-c" value="${esc(code)}" style="text-transform:uppercase"></div>
+        <button type="button" class="btn btn-dark" id="qr-save">${t("qr.save")}</button>
+      </div>` : ""}
+    </div>`;
+  $("#qr-copy").onclick = () => copyText(code, t("qr.copied"));
+  bindLangButton($("#page-qr"));
+  $("#qr-save")?.addEventListener("click", () => {
+    store.saveOffer(auth.user(), {
+      title: $("#qr-t").value.trim(), sub: $("#qr-s").value.trim(),
+      code: $("#qr-c").value.trim().toUpperCase().replace(/\s+/g, "") || "BOXRY",
+    });
+    renderQr(); toast(t("qr.savedMsg"));
+  });
+  void url;
 }
 
-function openAccount(mode = "login") {
-  const u = auth.user();
-  if (u) {
-    const card = openModal(`
-      <div class="m-head"><h2 id="modal-title">Dein Konto</h2><button type="button" class="round-btn" data-close aria-label="Schließen">${I.close}</button></div>
-      <div class="m-body form">
-        <div class="acct-head">
-          <div class="acct-av ${u.role === "admin" ? "admin" : ""}">${esc(u.name[0].toUpperCase())}</div>
-          <div><strong style="font-size:17px">${esc(u.name)}</strong><div style="color:var(--muted);font-size:14px">${esc(u.email)}</div></div>
+// ============================================================ Produktwünsche
+function renderWishes() {
+  const wishes = store.wishes();
+  const names = Object.fromEntries(state.machines.map((m) => [m.id, m.name]));
+  $("#page-wishes").innerHTML = `
+    <div class="page-inner">
+      <div class="page-head"><img src="assets/wordmark.png" alt="Boxry">${langButton()}</div>
+      <div><h1>${t("w.title")}</h1></div>
+      <p class="lead">${t("w.text")}</p>
+      <form class="sheet wish-form" id="w-form" novalidate>
+        <div class="field"><label for="w-product">${t("w.product")}</label>
+          <input class="input" id="w-product" maxlength="80" placeholder="${esc(t("w.productPh"))}" autocomplete="off"></div>
+        <div class="field"><label for="w-where">${t("w.where")}</label>
+          <select class="select" id="w-where">
+            <option value="">${t("w.anywhere")}</option>
+            ${state.machines.map((m) => `<option value="${esc(m.id)}">${esc(m.name)}, ${esc(m.city)}</option>`).join("")}
+          </select></div>
+        <p class="err" id="w-err" hidden></p>
+        <button type="submit" class="btn btn-green btn-lg">${I.heart}${t("w.submit")}</button>
+      </form>
+      <div class="sheet">
+        <h2 class="d-h">${t("w.popular")}</h2>
+        <div class="wish-list">
+          ${wishes.length ? wishes.map((w) => `
+            <div class="wish">
+              <div style="min-width:0"><div class="wish-name">${esc(w.product)}</div>
+                <div class="wish-meta">${w.machineId && names[w.machineId] ? esc(names[w.machineId]) + " · " : ""}${tn("w.votes", w.votes)}</div></div>
+              <div class="wish-actions">
+                <button type="button" class="vote" data-vote="${esc(w.id)}" aria-pressed="${w.mine}">${I.heart}${w.mine ? t("w.voted") : t("w.metoo")}</button>
+                ${auth.isAdmin() ? `<button type="button" class="round-btn" data-delw="${esc(w.id)}" aria-label="${t("w.delete")}">${I.trash}</button>` : ""}
+              </div>
+            </div>`).join("") : `<div class="sr-empty" style="padding:4px 0">${t("w.empty")}</div>`}
         </div>
-        <div class="loc-status ${u.role === "admin" ? "ok" : ""}">
-          <span>${u.role === "admin" ? "<strong>Admin</strong> · Du kannst Automaten anlegen, bearbeiten und Fotos hochladen." : "<strong>Nutzer</strong> · Du kannst Automaten ansehen und bewerten."}</span>
-        </div>
-        <button type="button" class="btn btn-soft btn-block" id="a-out">${I.logout}Abmelden</button>
-        ${u.role === "admin" ? `<button type="button" class="link-btn" id="a-reset" style="justify-self:start;color:var(--muted);font-size:13px">Demo-Daten zurücksetzen</button>` : ""}
-      </div>`, { narrow: true });
-    $("#a-out", card).onclick = async () => { await auth.signOut(); closeModal(); toast("Abgemeldet"); };
-    $("#a-reset", card)?.addEventListener("click", async () => {
-      store.resetDemo(); state.machines = await store.listMachines(); refreshMarkers(); closeModal(); closeDetail(); toast("Demo zurückgesetzt");
-    });
-    return;
-  }
+      </div>
+    </div>`;
+  bindLangButton($("#page-wishes"));
+  $("#w-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const v = $("#w-product").value.trim();
+    if (v.length < 2) { const el = $("#w-err"); el.textContent = t("w.tooShort"); el.hidden = false; return; }
+    store.addWish(v, $("#w-where").value);
+    renderWishes(); toast(t("w.thanks"));
+  });
+  $("#page-wishes").querySelectorAll("[data-vote]").forEach((b) => b.addEventListener("click", () => { store.toggleVote(b.dataset.vote); renderWishes(); }));
+  $("#page-wishes").querySelectorAll("[data-delw]").forEach((b) => b.addEventListener("click", () => { store.deleteWish(auth.user(), b.dataset.delw); renderWishes(); }));
+}
 
-  const isLogin = mode === "login";
+function langButton() {
+  return `<button type="button" class="avatar-btn" data-open-menu aria-label="${t("menu")}" style="width:44px;height:44px;box-shadow:none;background:var(--surface)">${I.globe}</button>`;
+}
+function bindLangButton(root) { root.querySelector("[data-open-menu]")?.addEventListener("click", () => openMenu()); }
+
+// ============================================================ Menü + Team-Login
+function openMenu() {
+  const admin = auth.isAdmin();
   const card = openModal(`
     <div class="m-head">
       <div class="titles"><img class="wordmark" src="assets/wordmark.png" alt="Boxry"></div>
-      <button type="button" class="round-btn" data-close aria-label="Schließen">${I.close}</button>
+      <button type="button" class="round-btn" data-close aria-label="${t("close")}">${I.close}</button>
+    </div>
+    <div class="m-body form">
+      <div class="field"><span class="field-label">${t("m.language")}</span>
+        <div class="lang-grid">${LANGUAGES.map((l) => `<button type="button" data-lang="${l.code}" aria-pressed="${l.code === getLang()}">${l.label}</button>`).join("")}</div>
+      </div>
+      ${admin ? `
+        <div class="loc-status ok"><span><strong>${t("m.signedInAs")}</strong> · ${t("m.adminText")}</span></div>
+        <button type="button" class="btn btn-soft btn-block" id="a-out">${I.logout}${t("m.signOut")}</button>
+        <button type="button" class="link-btn" id="a-reset" style="justify-self:start;color:var(--muted);font-size:13px">${t("m.reset")}</button>
+      ` : ""}
+      <div>
+        <a class="menu-link" href="https://boxry.de" target="_blank" rel="noopener">boxry.de ${I.chevron}</a>
+        ${admin ? "" : `<button type="button" class="menu-link" id="a-team">${t("m.teamLogin")} <span>${I.lock}</span></button>`}
+      </div>
+    </div>`, { narrow: true });
+  card.querySelectorAll("[data-lang]").forEach((b) => b.addEventListener("click", () => {
+    setLang(b.dataset.lang); closeModal(); rerender();
+  }));
+  $("#a-team", card)?.addEventListener("click", openLogin);
+  $("#a-out", card)?.addEventListener("click", async () => { await auth.signOut(); closeModal(); toast(t("m.signedOut")); });
+  $("#a-reset", card)?.addEventListener("click", async () => {
+    store.resetLocal(); state.machines = await store.listMachines(); refreshMarkers(); closeModal(); closeDetail(); rerender(); toast(t("m.resetDone"));
+  });
+}
+
+function openLogin() {
+  const card = openModal(`
+    <div class="m-head">
+      <div class="titles"><h2 id="modal-title">${t("l.title")}</h2><p>${t("l.text")}</p></div>
+      <button type="button" class="round-btn" data-close aria-label="${t("close")}">${I.close}</button>
     </div>
     <div class="m-body">
       <form class="form" id="a-form" novalidate>
-        <div>
-          <h2 id="modal-title" style="font-family:var(--font-display);font-size:24px;letter-spacing:-.02em;margin:0 0 4px">${isLogin ? "Willkommen zurück" : "Konto erstellen"}</h2>
-          <p style="margin:0;color:var(--muted)">${isLogin ? "Melde dich an, um Automaten zu bewerten." : "Mit einem Konto kannst du jeden Automaten einmal bewerten."}</p>
-        </div>
-        <div class="segmented" role="group">
-          <button type="button" data-mode="login" aria-pressed="${isLogin}">Anmelden</button>
-          <button type="button" data-mode="signup" aria-pressed="${!isLogin}">Registrieren</button>
-        </div>
-        ${isLogin ? "" : `<div class="field"><label for="a-name">Name</label><input class="input" id="a-name" autocomplete="name" required></div>`}
-        <div class="field"><label for="a-email">E-Mail</label><input class="input" id="a-email" type="email" autocomplete="email" required></div>
-        <div class="field"><label for="a-pw">Passwort</label><input class="input" id="a-pw" type="password" autocomplete="${isLogin ? "current-password" : "new-password"}" required></div>
+        <div class="field"><label for="a-email">${t("l.email")}</label><input class="input" id="a-email" type="email" autocomplete="username" required></div>
+        <div class="field"><label for="a-pw">${t("l.password")}</label><input class="input" id="a-pw" type="password" autocomplete="current-password" required></div>
         <p class="err" id="a-err" hidden></p>
-        <button class="btn btn-dark btn-lg btn-block" type="submit">${isLogin ? "Anmelden" : "Konto erstellen"}</button>
-        ${isLogin ? `
-        <div class="divider">Demo zum Ausprobieren</div>
-        <div class="demo-box">
-          <div class="demo-btns">
-            <button type="button" class="btn btn-green btn-sm" data-demo="admin@boxry.de">Als Admin</button>
-            <button type="button" class="btn btn-ghost btn-sm" data-demo="nutzer@boxry.de">Als Nutzer</button>
-          </div>
-          <p>Admin: admin@boxry.de · Nutzer: nutzer@boxry.de · Passwort jeweils „boxry“. Im Demo-Modus wird alles nur in deinem Browser gespeichert.</p>
-        </div>` : ""}
+        <button class="btn btn-dark btn-lg btn-block" type="submit">${t("l.submit")}</button>
       </form>
     </div>`, { narrow: true });
-
-  card.querySelectorAll("[data-mode]").forEach((b) => b.addEventListener("click", () => openAccount(b.dataset.mode)));
-  card.querySelectorAll("[data-demo]").forEach((b) => b.addEventListener("click", () => doLogin(b.dataset.demo, "boxry")));
   $("#a-form", card).addEventListener("submit", async (e) => {
     e.preventDefault();
     try {
-      if (isLogin) await doLogin($("#a-email").value, $("#a-pw").value, true);
-      else { await auth.signUp($("#a-name").value, $("#a-email").value, $("#a-pw").value); closeModal(); toast("Konto erstellt"); }
-    } catch (err) { const el = $("#a-err"); el.textContent = err.message; el.hidden = false; }
+      await auth.signIn($("#a-email").value, $("#a-pw").value);
+      closeModal(); toast(t("l.ok"));
+    } catch (err) { const el = $("#a-err"); el.textContent = t("l.wrong"); el.hidden = false; }
   });
-  setTimeout(() => $(isLogin ? "#a-email" : "#a-name", card)?.focus({ preventScroll: true }), 60);
-}
-
-async function doLogin(email, pw, throwErr) {
-  try {
-    const u = await auth.signIn(email, pw);
-    closeModal();
-    toast(u.role === "admin" ? "Angemeldet als Admin" : `Hallo ${u.name}`);
-  } catch (e) { if (throwErr) throw e; toast(e.message); }
+  setTimeout(() => $("#a-email", card)?.focus({ preventScroll: true }), 60);
 }
 
 // ============================================================ Editor (nur Admin)
 let editor = null;
 
 function openEditor(existing) {
-  if (!auth.isAdmin()) { toast("Nur Admins können Automaten anlegen."); return; }
-  const base = existing ? structuredClone(existing) : {
+  if (!auth.isAdmin()) { toast(t("toast.adminOnly")); return; }
+  const base = existing ? {
+    ...structuredClone(existing),
+    locationHint: tx(existing.locationHint), hours: tx(existing.hours), description: tx(existing.description),
+    products: (existing.products || []).map((p) => ({ ...p, group: groupKey(p.group) })),
+  } : {
     name: "", category: "kombi", street: "", zip: "", city: "", lat: null, lng: null,
     locationHint: "", hours: "", description: "", vendonId: "", photos: [],
-    products: [{ id: "n1", group: "Getränke", name: "", size: "", price: "" }],
+    products: [{ id: "n1", group: "drinks", name: "", size: "", price: "" }],
   };
   editor = { data: base, isNew: !existing };
   renderEditor();
@@ -457,62 +580,62 @@ function renderEditor() {
   const located = d.lat != null && d.lng != null;
   const card = openModal(`
     <div class="m-head">
-      <div class="titles"><h2 id="modal-title">${editor.isNew ? "Neuer Automat" : "Automat bearbeiten"}</h2><p>Nur für Admins sichtbar</p></div>
-      <button type="button" class="round-btn" id="e-cancel" aria-label="Schließen">${I.close}</button>
+      <div class="titles"><h2 id="modal-title">${editor.isNew ? t("e.newTitle") : t("e.editTitle")}</h2><p>${t("e.adminOnly")}</p></div>
+      <button type="button" class="round-btn" id="e-cancel" aria-label="${t("close")}">${I.close}</button>
     </div>
     <div class="m-body">
       <form class="form" id="e-form" novalidate>
-        <div class="field"><label for="e-name">Name des Standorts</label>
-          <input class="input" id="e-name" value="${esc(d.name)}" placeholder="z. B. Casa Padel" required></div>
+        <div class="field"><label for="e-name">${t("e.name")}</label>
+          <input class="input" id="e-name" value="${esc(d.name)}" placeholder="${esc(t("e.namePh"))}" required></div>
 
-        <div class="field"><span class="field-label">Art</span>
+        <div class="field"><span class="field-label">${t("e.type")}</span>
           <div class="segmented" role="group" id="e-cat">
-            ${Object.entries(CATEGORIES).map(([k, l]) => `<button type="button" data-cat="${k}" aria-pressed="${d.category === k}">${k === "kombi" ? "Beides" : l}</button>`).join("")}
+            ${CATEGORY_KEYS.map((k) => `<button type="button" data-cat="${k}" aria-pressed="${d.category === k}">${k === "kombi" ? t("cat.both") : catLabel(k)}</button>`).join("")}
           </div></div>
 
-        <div class="field"><label for="e-addr">Adresse suchen</label>
+        <div class="field"><label for="e-addr">${t("e.addrSearch")}</label>
           <div class="addr-wrap">
-            <input class="input" id="e-addr" placeholder="Straße, Hausnummer, Stadt" autocomplete="off">
+            <input class="input" id="e-addr" placeholder="${esc(t("e.addrPh"))}" autocomplete="off">
             <div class="addr-results" id="e-addr-results" hidden></div>
           </div>
         </div>
         <div class="row-2">
-          <div class="field"><label for="e-street">Straße und Nr.</label><input class="input" id="e-street" value="${esc(d.street)}"></div>
+          <div class="field"><label for="e-street">${t("e.street")}</label><input class="input" id="e-street" value="${esc(d.street)}"></div>
           <div class="row-3" style="grid-template-columns: 96px 1fr">
-            <div class="field"><label for="e-zip">PLZ</label><input class="input" id="e-zip" inputmode="numeric" value="${esc(d.zip)}"></div>
-            <div class="field"><label for="e-city">Stadt</label><input class="input" id="e-city" value="${esc(d.city)}"></div>
+            <div class="field"><label for="e-zip">${t("e.zip")}</label><input class="input" id="e-zip" inputmode="numeric" value="${esc(d.zip)}"></div>
+            <div class="field"><label for="e-city">${t("e.city")}</label><input class="input" id="e-city" value="${esc(d.city)}"></div>
           </div>
         </div>
         <div class="loc-status ${located ? "ok" : ""}">
-          <span>${located ? `Pin gesetzt (${d.lat.toFixed(5)}, ${d.lng.toFixed(5)})` : "Noch kein Pin auf der Karte"}</span>
-          <button type="button" class="btn btn-soft btn-sm" id="e-pick" style="background:#fff">${I.pin}${located ? "Pin anpassen" : "Auf Karte setzen"}</button>
+          <span>${located ? t("e.pinSet", { lat: d.lat.toFixed(5), lng: d.lng.toFixed(5) }) : t("e.noPin")}</span>
+          <button type="button" class="btn btn-soft btn-sm" id="e-pick" style="background:#fff">${I.pin}${located ? t("e.pinAdjust") : t("e.pinSetBtn")}</button>
         </div>
 
-        <div class="field"><label for="e-hint">Wo genau steht er?</label>
-          <input class="input" id="e-hint" value="${esc(d.locationHint)}" placeholder="z. B. Eingangsbereich neben der Garderobe"></div>
-        <div class="field"><label for="e-hours">Zugang / Öffnungszeiten</label>
-          <input class="input" id="e-hours" value="${esc(d.hours)}" placeholder="z. B. Mo–So, 10:00–22:00"></div>
-        <div class="field"><label for="e-desc">Kurzbeschreibung</label>
-          <textarea class="textarea" id="e-desc" maxlength="280" placeholder="Was erwartet Besucher hier?">${esc(d.description)}</textarea></div>
+        <div class="field"><label for="e-hint">${t("e.where")}</label>
+          <input class="input" id="e-hint" value="${esc(d.locationHint)}" placeholder="${esc(t("e.wherePh"))}"></div>
+        <div class="field"><label for="e-hours">${t("e.hours")}</label>
+          <input class="input" id="e-hours" value="${esc(d.hours)}" placeholder="${esc(t("e.hoursPh"))}"></div>
+        <div class="field"><label for="e-desc">${t("e.desc")}</label>
+          <textarea class="textarea" id="e-desc" maxlength="280" placeholder="${esc(t("e.descPh"))}">${esc(d.description)}</textarea></div>
 
-        <div class="field"><span class="field-label">Fotos (max. ${MAX_PHOTOS_PER_MACHINE})</span>
+        <div class="field"><span class="field-label">${t("e.photos", { n: MAX_PHOTOS_PER_MACHINE })}</span>
           <div class="photo-grid" id="e-photos"></div>
           <input type="file" id="e-file" accept="image/*" multiple hidden>
-          <small>Das erste Foto ist das Titelbild.</small></div>
+          <small>${t("e.coverHint")}</small></div>
 
-        <div class="field"><span class="field-label">Sortiment & Preise</span>
+        <div class="field"><span class="field-label">${t("e.products")}</span>
           <div class="prod-edit" id="e-prods"></div>
-          <button type="button" class="btn btn-soft btn-sm" id="e-addprod" style="justify-self:start">${I.plus}Produkt hinzufügen</button></div>
+          <button type="button" class="btn btn-soft btn-sm" id="e-addprod" style="justify-self:start">${I.plus}${t("e.addProduct")}</button></div>
 
-        <div class="field"><label for="e-vendon">Vendon-Geräte-ID</label>
-          <input class="input" id="e-vendon" value="${esc(d.vendonId)}" placeholder="Folgt mit der Vendon-Anbindung">
-          <small>Damit werden später Bestand und Preise live aus Vendon geladen.</small></div>
+        <div class="field"><label for="e-vendon">${t("e.vendon")}</label>
+          <input class="input" id="e-vendon" value="${esc(d.vendonId)}" placeholder="${esc(t("e.vendonPh"))}">
+          <small>${t("e.vendonHint")}</small></div>
         <p class="err" id="e-err" hidden></p>
       </form>
     </div>
     <div class="m-foot">
-      <button type="button" class="btn btn-ghost" id="e-cancel2">Abbrechen</button>
-      <button type="button" class="btn btn-dark" id="e-save">${editor.isNew ? "Automat anlegen" : "Speichern"}</button>
+      <button type="button" class="btn btn-ghost" id="e-cancel2">${t("d.cancel")}</button>
+      <button type="button" class="btn btn-dark" id="e-save">${editor.isNew ? t("e.create") : t("e.save")}</button>
     </div>
   `, { onClose: endEditor });
 
@@ -527,48 +650,44 @@ function renderEditor() {
       price: row.querySelector("[data-k=price]").value,
     }));
   };
-  editor.sync = sync;
 
   card.querySelectorAll("[data-cat]").forEach((b) => b.addEventListener("click", () => {
     d.category = b.dataset.cat;
     card.querySelectorAll("[data-cat]").forEach((x) => x.setAttribute("aria-pressed", x === b));
   }));
 
-  // Adresssuche
   const addr = $("#e-addr"), res = $("#e-addr-results");
-  let t;
+  let tm;
   addr.addEventListener("input", () => {
-    clearTimeout(t);
-    t = setTimeout(async () => {
+    clearTimeout(tm);
+    tm = setTimeout(async () => {
       if (addr.value.trim().length < 3) { res.hidden = true; return; }
       try {
         const items = await geocode(addr.value, { near: state.map?.center() });
-        res.innerHTML = items.length ? items.map((r, i) => `<button type="button" class="sr-item" data-i="${i}"><span class="sr-icon">${I.pin}</span><span class="sr-text"><div class="sr-title">${esc(r.title)}</div><div class="sr-sub">${esc(r.subtitle)}</div></span></button>`).join("") : `<div class="sr-empty">Keine Adresse gefunden</div>`;
+        res.innerHTML = items.length ? items.map((r, i) => `<button type="button" class="sr-item" data-i="${i}"><span class="sr-icon">${I.pin}</span><span class="sr-text"><div class="sr-title">${esc(r.title)}</div><div class="sr-sub">${esc(r.subtitle)}</div></span></button>`).join("") : `<div class="sr-empty">${t("e.noAddr")}</div>`;
         res.hidden = false;
         res.querySelectorAll("[data-i]").forEach((b) => b.addEventListener("click", () => {
           const r = items[+b.dataset.i];
           sync();
           Object.assign(d, { street: r.street || r.title, zip: r.zip, city: r.city, lat: r.lat, lng: r.lng });
-          if (!d.name) d.name = "";
           state.map?.setDraft({ lat: r.lat, lng: r.lng }, (p) => { d.lat = p.lat; d.lng = p.lng; });
           state.map?.flyTo({ lat: r.lat, lng: r.lng, zoom: 17 });
           renderEditor();
         }));
-      } catch (e) { res.innerHTML = `<div class="sr-empty">Adresssuche gerade nicht erreichbar. Setze den Pin direkt auf der Karte.</div>`; res.hidden = false; }
+      } catch (e) { res.innerHTML = `<div class="sr-empty">${t("e.addrOffline")}</div>`; res.hidden = false; }
     }, 280);
   });
 
   $("#e-pick").onclick = () => { sync(); startPick(); };
 
-  // Fotos
   const renderPhotos = () => {
     const g = $("#e-photos");
     const slots = d.photos.map((src, i) => `
-      <div class="photo-slot filled"><img src="${src}" alt="Foto ${i + 1}">
-        <button type="button" class="ph-x" data-rm="${i}" aria-label="Foto entfernen">${I.close}</button>
-        ${i === 0 ? `<span class="ph-cover">Titel</span>` : `<button type="button" class="ph-make" data-cover="${i}">Als Titel</button>`}
+      <div class="photo-slot filled"><img src="${src}" alt="">
+        <button type="button" class="ph-x" data-rm="${i}" aria-label="${t("e.removePhoto")}">${I.close}</button>
+        ${i === 0 ? `<span class="ph-cover">${t("e.cover")}</span>` : `<button type="button" class="ph-make" data-cover="${i}">${t("e.makeCover")}</button>`}
       </div>`);
-    if (d.photos.length < MAX_PHOTOS_PER_MACHINE) slots.push(`<button type="button" class="photo-slot photo-add" id="e-addphoto" aria-label="Foto hinzufügen">${I.camera}</button>`);
+    if (d.photos.length < MAX_PHOTOS_PER_MACHINE) slots.push(`<button type="button" class="photo-slot photo-add" id="e-addphoto" aria-label="${t("e.addPhoto")}">${I.camera}</button>`);
     for (let i = slots.length; i < MAX_PHOTOS_PER_MACHINE; i++) slots.push(`<div class="photo-slot" aria-hidden="true"></div>`);
     g.innerHTML = slots.join("");
     $("#e-addphoto")?.addEventListener("click", () => $("#e-file").click());
@@ -579,24 +698,23 @@ function renderEditor() {
   $("#e-file").addEventListener("change", async (e) => {
     const files = [...e.target.files];
     const room = MAX_PHOTOS_PER_MACHINE - d.photos.length;
-    if (files.length > room) toast(`Maximal ${MAX_PHOTOS_PER_MACHINE} Fotos. ${room} ${room === 1 ? "wurde" : "wurden"} übernommen.`);
+    if (files.length > room) toast(t("e.maxPhotos", { n: MAX_PHOTOS_PER_MACHINE, m: room }));
     for (const f of files.slice(0, room)) {
-      try { d.photos.push(await compressImage(f)); } catch (err) { toast("Ein Foto konnte nicht gelesen werden."); }
+      try { d.photos.push(await compressImage(f)); } catch (err) { toast(t("e.photoErr")); }
     }
     e.target.value = "";
     renderPhotos();
   });
 
-  // Produkte
   const renderProds = () => {
     $("#e-prods").innerHTML = d.products.map((p, i) => `
       <div class="prod-line" data-id="${esc(p.id || "")}">
-        <input class="input" data-k="name" value="${esc(p.name)}" placeholder="Produkt" aria-label="Produkt">
-        <input class="input" data-k="size" value="${esc(p.size)}" placeholder="0,5 l" aria-label="Größe">
-        <input class="input" data-k="price" value="${p.price === "" ? "" : esc(String(p.price).replace(".", ","))}" inputmode="decimal" placeholder="2,50" aria-label="Preis in Euro">
-        <button type="button" class="round-btn" data-rmp="${i}" aria-label="Produkt entfernen">${I.trash}</button>
-        <select class="select" data-k="group" aria-label="Kategorie" style="grid-column:1 / -1;min-height:38px;padding:6px 10px;font-size:14px;color:var(--ink-2)">
-          ${PRODUCT_GROUPS.map((g) => `<option ${g === p.group ? "selected" : ""}>${g}</option>`).join("")}
+        <input class="input" data-k="name" value="${esc(p.name)}" placeholder="${t("e.product")}" aria-label="${t("e.product")}">
+        <input class="input" data-k="size" value="${esc(p.size)}" placeholder="0,5 l" aria-label="${t("e.size")}">
+        <input class="input" data-k="price" value="${p.price === "" ? "" : esc(String(p.price))}" inputmode="decimal" placeholder="2.50" aria-label="${t("e.price")}">
+        <button type="button" class="round-btn" data-rmp="${i}" aria-label="${t("e.removeProduct")}">${I.trash}</button>
+        <select class="select" data-k="group" aria-label="${t("e.group")}" style="grid-column:1 / -1;min-height:38px;padding:6px 10px;font-size:14px;color:var(--ink-2)">
+          ${PRODUCT_GROUPS.map((g) => `<option value="${g}" ${g === p.group ? "selected" : ""}>${t("grp." + g)}</option>`).join("")}
         </select>
       </div>`).join("");
     $("#e-prods").querySelectorAll("[data-rmp]").forEach((b) => b.addEventListener("click", () => { sync(); d.products.splice(+b.dataset.rmp, 1); renderProds(); }));
@@ -605,22 +723,21 @@ function renderEditor() {
   $("#e-addprod").onclick = () => {
     sync();
     const last = d.products[d.products.length - 1];
-    d.products.push({ id: "n" + Date.now(), group: last?.group || "Getränke", name: "", size: "", price: "" });
+    d.products.push({ id: "n" + Date.now(), group: last?.group || "drinks", name: "", size: "", price: "" });
     renderProds();
     $("#e-prods").lastElementChild.querySelector("input").focus();
   };
 
-  const cancel = () => { closeModal(); };
-  $("#e-cancel").onclick = cancel;
-  $("#e-cancel2").onclick = cancel;
+  $("#e-cancel").onclick = () => closeModal();
+  $("#e-cancel2").onclick = () => closeModal();
   $("#e-save").onclick = async () => {
     sync();
     const err = $("#e-err");
     const problems = [];
-    if (!d.name.trim()) problems.push("einen Namen");
-    if (!d.street.trim() || !d.city.trim()) problems.push("die Adresse");
-    if (d.lat == null) problems.push("den Pin auf der Karte");
-    if (problems.length) { err.textContent = "Bitte ergänze " + problems.join(", ") + "."; err.hidden = false; err.scrollIntoView({ block: "nearest" }); return; }
+    if (!d.name.trim()) problems.push(t("e.missName"));
+    if (!d.street.trim() || !d.city.trim()) problems.push(t("e.missAddr"));
+    if (d.lat == null) problems.push(t("e.missPin"));
+    if (problems.length) { err.textContent = t("e.missing", { list: problems.join(", ") }); err.hidden = false; err.scrollIntoView({ block: "nearest" }); return; }
     const out = {
       ...d,
       name: d.name.trim(),
@@ -632,9 +749,10 @@ function renderEditor() {
       editor = null;
       closeModal();
       refreshMarkers();
+      showTab("locations", true);
       openDetail(saved.id, { fly: true });
-      toast(out.id ? "Änderungen gespeichert" : "Automat angelegt");
-    } catch (e) { err.textContent = e.message; err.hidden = false; }
+      toast(out.id ? t("e.saved") : t("e.created"));
+    } catch (e) { err.textContent = e.message === "storage-full" ? t("e.storageFull") : t("toast.adminOnly"); err.hidden = false; }
   };
 }
 
@@ -693,7 +811,7 @@ function compressImage(file, max = 1280, q = 0.8) {
 // ============================================================ Suche
 function bindSearch() {
   const input = $("#search-input"), box = $("#search-results"), clear = $("#search-clear");
-  let t, seq = 0, active = -1, items = [];
+  let tm, seq = 0, active = -1, items = [];
 
   const close = () => { box.hidden = true; active = -1; };
   const choose = (it) => {
@@ -713,9 +831,9 @@ function bindSearch() {
     const machines = state.machines.filter((m) => [m.name, m.street, m.city, m.zip].join(" ").toLowerCase().includes(ql)).slice(0, 5);
     items = [...machines.map((m) => ({ type: "machine", id: m.id, title: m.name, subtitle: `${m.street}, ${m.city}` })), ...places.map((p) => ({ type: "place", ...p }))];
     let html = "";
-    if (machines.length) html += `<div class="sr-group">Boxry Automaten</div>` + machines.map((m, i) => srItem(items[i], i, I.machine, true)).join("");
-    if (places.length) html += `<div class="sr-group">Orte</div>` + places.map((p, j) => srItem(items[machines.length + j], machines.length + j, p.kind === "city" ? I.city : I.pin)).join("");
-    if (!html) html = `<div class="sr-empty">${loading ? "Suche …" : "Nichts gefunden. Probiere eine Stadt wie „München“."}</div>`;
+    if (machines.length) html += `<div class="sr-group">${t("search.machines")}</div>` + machines.map((m, i) => srItem(items[i], i, I.machine, true)).join("");
+    if (places.length) html += `<div class="sr-group">${t("search.places")}</div>` + places.map((p, j) => srItem(items[machines.length + j], machines.length + j, p.kind === "city" ? I.city : I.pin)).join("");
+    if (!html) html = `<div class="sr-empty">${loading ? t("search.loading") : t("search.none")}</div>`;
     box.innerHTML = html;
     box.hidden = false;
     box.querySelectorAll("[data-i]").forEach((b) => b.addEventListener("mousedown", (e) => { e.preventDefault(); choose(items[+b.dataset.i]); }));
@@ -724,11 +842,11 @@ function bindSearch() {
   input.addEventListener("input", () => {
     const q = input.value.trim();
     clear.hidden = !input.value;
-    clearTimeout(t);
+    clearTimeout(tm);
     if (q.length < 2) { close(); return; }
     render(q, [], true);
     const my = ++seq;
-    t = setTimeout(async () => {
+    tm = setTimeout(async () => {
       let places = [];
       try { places = await geocode(q, { near: state.map?.center() }); } catch (e) {}
       if (my === seq) render(q, places, false);
@@ -759,28 +877,26 @@ function srItem(it, i, icon, machine) {
 // ============================================================ Rahmen
 function bindChrome() {
   bindSearch();
-  $("#account-btn").onclick = () => openAccount();
+  $("#account-btn").onclick = () => openMenu();
   $("#fab-add").onclick = () => openEditor(null);
   $("#pick-done").onclick = finishPick;
   $("#zoom-in").onclick = () => state.map?.zoomBy(1);
   $("#zoom-out").onclick = () => state.map?.zoomBy(-1);
   $("#locate").onclick = () => {
-    if (!navigator.geolocation) return toast("Standort ist in diesem Browser nicht verfügbar.");
+    if (!navigator.geolocation) return toast(t("toast.noGeo"));
     navigator.geolocation.getCurrentPosition(
       (p) => state.map?.flyTo({ lat: p.coords.latitude, lng: p.coords.longitude, zoom: 13 }, mapPadding()),
-      () => toast("Standortfreigabe wurde nicht erteilt."),
+      () => toast(t("toast.geoDenied")),
       { enableHighAccuracy: false, timeout: 8000 },
     );
   };
+  document.querySelectorAll(".tab").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.tab)));
   $("#modal").addEventListener("click", (e) => { if (e.target.closest("[data-close]")) closeModal(); });
-  document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && !$("#modal").hidden) closeModal();
-  });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("#modal").hidden) closeModal(); });
   bindSheet();
   addEventListener("resize", () => state.map?.resize());
 }
 
-// Bottom-Sheet am Handy
 function setSnap(s) {
   if (!isMobile() || !s) return;
   $("#panel").dataset.snap = s;
@@ -813,13 +929,11 @@ function bindSheet() {
   };
   grab.addEventListener("pointerup", end);
   grab.addEventListener("pointercancel", end);
-  // Tippen auf den Kopf der Liste öffnet das Sheet
   $("#panel-scroll").addEventListener("click", (e) => {
     if (isMobile() && panel.dataset.snap === "peek" && !e.target.closest("button, a")) panel.dataset.snap = "half";
   });
 }
 
-// Modal
 let modalOnClose = null;
 function openModal(html, { narrow, onClose } = {}) {
   const m = $("#modal"), card = $("#modal-card");
@@ -838,7 +952,6 @@ function closeModal() {
   f?.();
 }
 
-// Hilfen
 let toastT;
 function toast(msg) {
   const el = $("#toast");

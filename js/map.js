@@ -17,7 +17,7 @@ function markerEl(m) {
 function draftEl() {
   const el = document.createElement("div");
   el.className = "pin pin-draft";
-  el.innerHTML = `<span class="pin-dot">${MACHINE_GLYPH}</span><span class="pin-label">Neuer Standort</span>`;
+  el.innerHTML = `<span class="pin-dot">${MACHINE_GLYPH}</span><span class="pin-label">New location</span>`;
   return el;
 }
 

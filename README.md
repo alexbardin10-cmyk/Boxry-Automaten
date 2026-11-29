@@ -1,9 +1,14 @@
 # Boxry Automaten-Karte
 
-Web-App, die alle Boxry Automaten auf einer Karte zeigt: Suche nach Stadt oder Adresse,
-Detailansicht mit genauer Adresse, Bewertungen (eine pro Nutzer, jederzeit änderbar),
-bis zu 5 Fotos (nur Admins), Sortiment mit Preisen und ein Plus-Button zum Anlegen
-neuer Automaten (nur Admins).
+Web-App, die alle Boxry Automaten auf einer Karte zeigt. Jeder kann sie ohne Konto
+nutzen (Gastzugang). Leiste unten: QR-Rabatt, Standorte, Produktwünsche.
+Standorte: Suche nach Stadt oder Adresse, genaue Adresse, Bewertungen (eine pro Gerät,
+jederzeit änderbar), Sortiment mit Preisen.
+Nur das Team-Konto (info@boxry.de, Login über das Menü oben rechts) kann Standorte anlegen,
+bearbeiten, Fotos hochladen (max. 5) und das QR-Angebot ändern.
+Sprache: automatisch die Gerätesprache (EN, DE, FR, ES, IT), sonst Englisch. Umschaltbar im Menü.
+
+Live: https://alexbardin10-cmyk.github.io/Boxry-Automaten/
 
 Reine statische Dateien, kein Build-Schritt. Läuft auf jedem Webhosting.
 
@@ -16,18 +21,14 @@ Reine statische Dateien, kein Build-Schritt. Läuft auf jedem Webhosting.
    Unter „Site configuration → Change site name“ lässt sich z. B. `boxry-automaten` wählen.
    Später kann man eine eigene Adresse wie `karte.boxry.de` verbinden.
 
-Alternativ: GitHub Pages, Vercel oder der eigene Webspace von boxry.de (Ordner hochladen).
+Aktuell gehostet über GitHub Pages: Jeder Push auf `main` ist nach 1–2 Minuten online.
 
-## Demo-Konten
+## Zugang
 
-| Rolle  | E-Mail           | Passwort |
-|--------|------------------|----------|
-| Admin  | admin@boxry.de   | boxry    |
-| Nutzer | nutzer@boxry.de  | boxry    |
-
-Im Demo-Modus speichert jeder Browser seine eigenen Daten (localStorage).
-Was ein Admin anlegt, sieht also zunächst nur er selbst. Für echte, gemeinsame
-Daten siehe „Echte Konten“ unten.
+- Gäste: kein Login nötig.
+- Admin: info@boxry.de. Das Passwort steht nicht im Code, nur eine Prüfsumme (js/auth.js).
+- Noch speichert jeder Browser seine eigenen Daten (localStorage). Damit Standorte, Bewertungen
+  und Wünsche für alle gleich sind, braucht es eine gemeinsame Datenbank (siehe unten).
 
 ## Google Maps einschalten
 
@@ -63,7 +64,8 @@ Die Sortiment-Ansicht zeigt dann Bestand („7 verfügbar“, „Ausverkauft“)
 - `config.js` – Schlüssel und Einstellungen
 - `js/app.js` – App-Logik (Liste, Detail, Sortiment, Konto, Admin-Formular)
 - `js/map.js` – Karte (Google Maps oder OpenStreetMap)
-- `js/store.js`, `js/auth.js` – Daten und Konten (Demo-Modus)
+- `js/store.js`, `js/auth.js` – Daten und Admin-Login
+- `js/i18n.js` – Texte in allen Sprachen
 - `js/geocode.js` – Orts- und Adresssuche
 - `js/vendon.js` – Vendon-Schnittstelle (leer)
 - `js/seed.js` – Beispielautomat Pineapple Park mit Sortiment (Beispielpreise)
