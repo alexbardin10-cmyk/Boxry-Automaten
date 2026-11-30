@@ -47,4 +47,13 @@ export const authLocal = {
   },
 
   async signOut() { setCurrent(null); },
+
+  // Kundenkonten gibt es nur mit Datenbank (Supabase)
+  supportsAccounts: false,
+  takePendingEvent() { return null; },
+  canManage() { return current?.role === "admin"; },
+  async signUp() { throw new Error("unsupported"); },
+  async resetPassword() { throw new Error("unsupported"); },
+  async updatePassword() { throw new Error("unsupported"); },
+  async updateName() {},
 };

@@ -37,6 +37,7 @@ const I = {
   live: '<svg viewBox="0 0 24 24"><path d="M3 12h4l2.5-6 5 12 2.5-6h4"/></svg>',
   machine: '<svg viewBox="0 0 24 24"><rect x="4.5" y="2.5" width="15" height="19" rx="2.2"/><rect x="7" y="5" width="7" height="9.5" rx="1"/><path d="M7 8.2h7M7 11.3h7M7.5 18h6"/><circle cx="16.9" cy="6.2" r=".8" fill="currentColor" stroke="none"/><circle cx="16.9" cy="8.8" r=".8" fill="currentColor" stroke="none"/><circle cx="16.9" cy="11.4" r=".8" fill="currentColor" stroke="none"/></svg>',
   logout: '<svg viewBox="0 0 24 24"><path d="M14 4h4.5A1.5 1.5 0 0 1 20 5.5v13a1.5 1.5 0 0 1-1.5 1.5H14M10 8l-4 4 4 4M6 12h10"/></svg>',
+  mail: '<svg viewBox="0 0 24 24"><rect x="3.5" y="5.5" width="17" height="13" rx="2"/><path d="M4 7l8 6 8-6"/></svg>',
   user: '<svg viewBox="0 0 24 24"><circle cx="12" cy="8.5" r="3.8"/><path d="M4.5 20c1.4-3.6 4.2-5.4 7.5-5.4s6.1 1.8 7.5 5.4"/></svg>',
   locate: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2.5V5M12 19v2.5M2.5 12H5M19 12h2.5"/><circle cx="12" cy="12" r="7"/></svg>',
 };
@@ -75,6 +76,11 @@ async function init() {
   renderAdminUi();
   auth.onChange(() => { renderAdminUi(); rerender(); });
   routeFromHash();
+  // Rückkehr aus einer Bestätigungs- oder Passwort-Mail
+  const ev = auth.takePendingEvent();
+  if (ev === "recovery") openNewPassword();
+  else if (ev === "confirmed") toast(t("acc.confirmed"));
+  else if (ev === "linkError") toast(t("acc.linkError"));
   // Gemeinsamer Stand: beim Zurückkehren in die App und jede Minute neu laden
   const sync = async () => {
     if (store.mode !== "supabase" || document.hidden || !$("#modal").hidden || document.body.classList.contains("picking")) return;
@@ -117,11 +123,15 @@ function rerender() {
   else renderList();
 }
 
+const MENU_ICON = '<svg viewBox="0 0 24 24"><path d="M5 8h14M5 12h14M5 16h14"/></svg>';
 function renderAdminUi() {
   const admin = auth.isAdmin();
+  const u = auth.user();
   $("#fab-add").hidden = !admin;
-  $("#account-btn").classList.toggle("is-admin", admin);
-  $("#account-btn").classList.toggle("is-in", admin);
+  const btn = $("#account-btn");
+  btn.classList.toggle("is-admin", admin);
+  btn.classList.toggle("is-in", !!u);
+  btn.innerHTML = u ? `<span class="avatar-initial">${esc((u.name || u.email || "?").trim().charAt(0).toUpperCase())}</span>` : MENU_ICON;
 }
 
 // ============================================================ Tabs
@@ -252,7 +262,7 @@ function renderDetail(m) {
       ${photos.length ? `
         <div class="gallery-track" id="g-track">${photos.map((p, i) => `<img src="${p}" alt="${esc(m.name)} ${i + 1}" loading="lazy">`).join("")}</div>
         ${photos.length > 1 ? `<div class="gallery-count" id="g-count">1 / ${photos.length}</div>` : ""}
-      ` : `${placeholderArt()}<span class="gallery-note">${auth.isAdmin() ? t("d.noPhotosAdmin") : t("d.photosSoon")}</span>`}
+      ` : `${placeholderArt()}<span class="gallery-note">${auth.canManage(m) ? t("d.noPhotosAdmin") : t("d.photosSoon")}</span>`}
     </div>
 
     <h1 class="d-title">${esc(m.name)}</h1>
@@ -300,7 +310,7 @@ function renderDetail(m) {
       </div>
     </div>
 
-    ${auth.isAdmin() ? `
+    ${auth.canManage(m) ? `
     <div class="d-section">
       <h2 class="d-h">${t("d.admin")}</h2>
       <div class="admin-bar">
@@ -393,7 +403,7 @@ async function openSortiment(m) {
   const card = openModal(`
     <div class="m-head">
       <div class="titles"><h2 id="modal-title">${t("s.title")}</h2><p>${t("s.count", { name: esc(m.name), n: products.length })}</p></div>
-      ${auth.isAdmin() && !live ? `<button type="button" class="btn btn-soft btn-sm" id="s-edit">${I.edit}${t("s.editProducts")}</button>` : ""}
+      ${auth.canManage(m) && !live ? `<button type="button" class="btn btn-soft btn-sm" id="s-edit">${I.edit}${t("s.editProducts")}</button>` : ""}
       <button type="button" class="round-btn" data-close aria-label="${t("close")}">${I.close}</button>
     </div>
     <div class="m-body" id="s-body">${body()}</div>
@@ -451,18 +461,10 @@ function renderQr() {
           <div class="code-pill"><code>${esc(code)}</code><button type="button" id="qr-copy">${t("qr.copy")}</button></div>
         </div>
       </div>
-      <div class="sheet">
-        <h2 class="d-h">${t("qr.how")}</h2>
-        <ol class="steps">
-          <li><b>1</b><span>${t("qr.step1")}</span></li>
-          <li><b>2</b><span>${t("qr.step2")}</span></li>
-          <li><b>3</b><span>${t("qr.step3")}</span></li>
-        </ol>
-      </div>
-      <p class="fine" style="margin:0">${t("qr.example")}</p>
       ${auth.isAdmin() ? `
       <div class="sheet form">
         <div class="admin-bar"><span class="badge-admin">ADMIN</span><strong>${t("qr.edit")}</strong></div>
+        <p class="fine" style="margin:0">${t("qr.example")}</p>
         <div class="field"><label for="qr-t">${t("qr.offerTitle")}</label><input class="input" id="qr-t" value="${esc(tx(o.title))}"></div>
         <div class="field"><label for="qr-s">${t("qr.offerSub")}</label><input class="input" id="qr-s" value="${esc(tx(o.sub))}"></div>
         <div class="field"><label for="qr-c">${t("qr.code")}</label><input class="input" id="qr-c" value="${esc(code)}" style="text-transform:uppercase"></div>
@@ -533,60 +535,146 @@ function langButton() {
 }
 function bindLangButton(root) { root.querySelector("[data-open-menu]")?.addEventListener("click", () => openMenu()); }
 
-// ============================================================ Menü + Team-Login
+// ============================================================ Menü + Konto
+function roleLabel(u) {
+  if (u.superAdmin) return t("acc.roleSuper");
+  if (u.role === "admin") return t("acc.roleOperator", { name: esc(u.tenantName || "") });
+  return t("acc.roleCustomer");
+}
+
 function openMenu() {
-  const admin = auth.isAdmin();
+  const u = auth.user();
+  const accounts = auth.supportsAccounts;
   const card = openModal(`
     <div class="m-head">
       <div class="titles"><img class="brand-logo" src="assets/logo.png" alt="Boxry. Be sporty. Be smart. Be Boxry."></div>
       <button type="button" class="round-btn" data-close aria-label="${t("close")}">${I.close}</button>
     </div>
     <div class="m-body form">
+      ${u ? `
+        <div class="acc-card">
+          <span class="acc-avatar">${esc((u.name || u.email).charAt(0).toUpperCase())}</span>
+          <div class="acc-meta"><strong>${esc(u.name || "")}</strong><span>${esc(u.email || "")}</span></div>
+          <span class="acc-role${u.role === "admin" ? " is-admin" : ""}">${roleLabel(u)}</span>
+        </div>
+        ${u.role === "admin" ? `<p class="muted-note">${t("m.adminText")}</p>` : ""}
+        <button type="button" class="btn btn-soft btn-block" id="a-out">${I.logout}${t("m.signOut")}</button>
+        ${store.mode === "local" && u.role === "admin" ? `<button type="button" class="link-btn" id="a-reset" style="justify-self:start;color:var(--muted);font-size:13px">${t("m.reset")}</button>` : ""}
+      ` : `
+        <button type="button" class="btn btn-dark btn-lg btn-block" id="a-login">${I.user}${accounts ? t("acc.loginOrSignup") : t("m.teamLogin")}</button>
+        ${accounts ? `<p class="muted-note">${t("acc.guestNote")}</p>` : ""}
+      `}
       <div class="field"><span class="field-label">${t("m.language")}</span>
         <div class="lang-grid">${LANGUAGES.map((l) => `<button type="button" data-lang="${l.code}" aria-pressed="${l.code === getLang()}">${l.label}</button>`).join("")}</div>
       </div>
-      ${admin ? `
-        <div class="loc-status ok"><span><strong>${t("m.signedInAs")}</strong> · ${t("m.adminText")}</span></div>
-        <button type="button" class="btn btn-soft btn-block" id="a-out">${I.logout}${t("m.signOut")}</button>
-        ${store.mode === "local" ? `<button type="button" class="link-btn" id="a-reset" style="justify-self:start;color:var(--muted);font-size:13px">${t("m.reset")}</button>` : ""}
-      ` : ""}
       <div>
         <a class="menu-link" href="https://boxry.de" target="_blank" rel="noopener">boxry.de ${I.chevron}</a>
-        ${admin ? "" : `<button type="button" class="menu-link" id="a-team">${t("m.teamLogin")} <span>${I.lock}</span></button>`}
       </div>
     </div>`, { narrow: true });
   card.querySelectorAll("[data-lang]").forEach((b) => b.addEventListener("click", () => {
     setLang(b.dataset.lang); closeModal(); rerender();
   }));
-  $("#a-team", card)?.addEventListener("click", openLogin);
+  $("#a-login", card)?.addEventListener("click", () => openLogin("signin"));
   $("#a-out", card)?.addEventListener("click", async () => { await auth.signOut(); closeModal(); toast(t("m.signedOut")); });
   $("#a-reset", card)?.addEventListener("click", async () => {
     store.resetLocal(); state.machines = await store.listMachines(); refreshMarkers(); closeModal(); closeDetail(); rerender(); toast(t("m.resetDone"));
   });
 }
 
-function openLogin() {
+const AUTH_ERRORS = { wrong: "l.wrong", unconfirmed: "acc.errUnconfirmed", exists: "acc.errExists", weak: "acc.errWeak", rate: "acc.errRate", unsupported: "acc.errUnsupported" };
+function authErr(err) { return t(AUTH_ERRORS[err?.message] || "acc.errGeneric"); }
+
+function openLogin(mode = "signin", prefill = "") {
+  const accounts = auth.supportsAccounts;
+  if (!accounts) mode = "signin";
+  const titles = { signin: accounts ? t("acc.signinTitle") : t("l.title"), signup: t("acc.signupTitle"), reset: t("acc.resetTitle") };
+  const texts = { signin: accounts ? t("acc.signinText") : t("l.text"), signup: t("acc.signupText"), reset: t("acc.resetText") };
   const card = openModal(`
     <div class="m-head">
-      <div class="titles"><h2 id="modal-title">${t("l.title")}</h2><p>${t("l.text")}</p></div>
+      <div class="titles"><h2 id="modal-title">${titles[mode]}</h2><p>${texts[mode]}</p></div>
       <button type="button" class="round-btn" data-close aria-label="${t("close")}">${I.close}</button>
     </div>
     <div class="m-body">
+      ${accounts && mode !== "reset" ? `<div class="segmented" style="margin-bottom:16px">
+        <button type="button" data-mode="signin" aria-pressed="${mode === "signin"}">${t("acc.tabSignin")}</button>
+        <button type="button" data-mode="signup" aria-pressed="${mode === "signup"}">${t("acc.tabSignup")}</button>
+      </div>` : ""}
       <form class="form" id="a-form" novalidate>
-        <div class="field"><label for="a-email">${t("l.email")}</label><input class="input" id="a-email" type="email" autocomplete="username" required></div>
-        <div class="field"><label for="a-pw">${t("l.password")}</label><input class="input" id="a-pw" type="password" autocomplete="current-password" required></div>
+        ${mode === "signup" ? `<div class="field"><label for="a-name">${t("acc.name")}</label><input class="input" id="a-name" type="text" autocomplete="name" maxlength="60" required></div>` : ""}
+        <div class="field"><label for="a-email">${t("l.email")}</label><input class="input" id="a-email" type="email" autocomplete="${mode === "signup" ? "email" : "username"}" value="${esc(prefill)}" required></div>
+        ${mode !== "reset" ? `<div class="field"><label for="a-pw">${t("l.password")}</label><input class="input" id="a-pw" type="password" minlength="6" autocomplete="${mode === "signup" ? "new-password" : "current-password"}" required>
+          ${mode === "signup" ? `<span class="field-hint">${t("acc.pwHint")}</span>` : ""}</div>` : ""}
         <p class="err" id="a-err" hidden></p>
-        <button class="btn btn-dark btn-lg btn-block" type="submit">${t("l.submit")}</button>
+        <button class="btn btn-dark btn-lg btn-block" type="submit">${mode === "signup" ? t("acc.signupBtn") : mode === "reset" ? t("acc.resetBtn") : t("l.submit")}</button>
+        ${accounts && mode === "signin" ? `<button type="button" class="link-btn" id="a-forgot" style="justify-self:center">${t("acc.forgot")}</button>` : ""}
+        ${mode === "reset" ? `<button type="button" class="link-btn" id="a-back" style="justify-self:center">${t("acc.backToSignin")}</button>` : ""}
       </form>
     </div>`, { narrow: true });
+  const email = () => $("#a-email", card).value.trim();
+  card.querySelectorAll("[data-mode]").forEach((b) => b.addEventListener("click", () => openLogin(b.dataset.mode, email())));
+  $("#a-forgot", card)?.addEventListener("click", () => openLogin("reset", email()));
+  $("#a-back", card)?.addEventListener("click", () => openLogin("signin", email()));
+  const showErr = (msg) => { const el = $("#a-err", card); el.textContent = msg; el.hidden = false; };
   $("#a-form", card).addEventListener("submit", async (e) => {
     e.preventDefault();
+    const btn = e.submitter || card.querySelector('button[type="submit"]');
+    const pw = $("#a-pw", card)?.value || "";
+    if (!/^\S+@\S+\.\S+$/.test(email())) return showErr(t("acc.errEmail"));
+    if (mode !== "reset" && pw.length < 6) return showErr(t("acc.errWeak"));
+    if (mode === "signup" && !$("#a-name", card).value.trim()) return showErr(t("acc.errName"));
+    btn.disabled = true;
     try {
-      await auth.signIn($("#a-email").value, $("#a-pw").value);
-      closeModal(); toast(t("l.ok"));
-    } catch (err) { const el = $("#a-err"); el.textContent = t("l.wrong"); el.hidden = false; }
+      if (mode === "signin") {
+        const u = await auth.signIn(email(), pw);
+        closeModal(); toast(u.role === "admin" ? t("l.ok") : t("acc.welcome", { name: u.name }));
+      } else if (mode === "signup") {
+        const r = await auth.signUp($("#a-name", card).value, email(), pw);
+        if (r.confirmed) { closeModal(); toast(t("acc.welcome", { name: auth.user()?.name || "" })); }
+        else showMailSent(card, "acc.checkMailSignup", email());
+      } else {
+        await auth.resetPassword(email());
+        showMailSent(card, "acc.checkMailReset", email());
+      }
+    } catch (err) { showErr(authErr(err)); btn.disabled = false; }
   });
-  setTimeout(() => $("#a-email", card)?.focus({ preventScroll: true }), 60);
+  setTimeout(() => $(mode === "signup" ? "#a-name" : "#a-email", card)?.focus({ preventScroll: true }), 60);
+}
+
+function showMailSent(card, key, email) {
+  $(".m-body", card).innerHTML = `
+    <div class="done-box">
+      <div class="done-check">${I.mail}</div>
+      <h3>${t("acc.checkMailTitle")}</h3>
+      <p>${t(key, { email: esc(email) })}</p>
+      <p class="muted-note">${t("acc.checkMailSpam")}</p>
+      <button type="button" class="btn btn-soft btn-block" data-close>${t("close")}</button>
+    </div>`;
+  $(".m-head .titles p", card)?.remove();
+  card.querySelector(".m-body [data-close]").addEventListener("click", closeModal);
+}
+
+function openNewPassword() {
+  const card = openModal(`
+    <div class="m-head">
+      <div class="titles"><h2 id="modal-title">${t("acc.newPwTitle")}</h2><p>${t("acc.newPwText")}</p></div>
+      <button type="button" class="round-btn" data-close aria-label="${t("close")}">${I.close}</button>
+    </div>
+    <div class="m-body">
+      <form class="form" id="np-form" novalidate>
+        <div class="field"><label for="np-pw">${t("acc.newPw")}</label><input class="input" id="np-pw" type="password" minlength="6" autocomplete="new-password" required><span class="field-hint">${t("acc.pwHint")}</span></div>
+        <p class="err" id="np-err" hidden></p>
+        <button class="btn btn-dark btn-lg btn-block" type="submit">${t("acc.newPwBtn")}</button>
+      </form>
+    </div>`, { narrow: true });
+  $("#np-form", card).addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const pw = $("#np-pw", card).value;
+    const el = $("#np-err", card);
+    if (pw.length < 6) { el.textContent = t("acc.errWeak"); el.hidden = false; return; }
+    try { await auth.updatePassword(pw); closeModal(); toast(t("acc.newPwOk")); }
+    catch (err) { el.textContent = authErr(err); el.hidden = false; }
+  });
+  setTimeout(() => $("#np-pw", card)?.focus({ preventScroll: true }), 60);
 }
 
 // ============================================================ Editor (nur Admin)
@@ -1002,12 +1090,15 @@ function renderFeedback() {
             <option value="">${t("f.pick")}</option>
             ${state.machines.map((m) => `<option value="${esc(m.id)}" ${m.id === state.selectedId ? "selected" : ""}>${esc(m.name)}, ${esc(m.city)}</option>`).join("")}
           </select></div>
-        <div class="field"><span class="field-label">${t("f.topic")}</span>
-          <div class="topic-grid">${FEEDBACK_TOPICS.map((k) => `<button type="button" class="chip" data-topic="${k}" aria-pressed="false">${t("f.t." + k)}</button>`).join("")}</div></div>
+        <div class="field"><label for="f-topic">${t("f.topic")}</label>
+          <select class="select" id="f-topic">
+            <option value="">${t("f.pickTopic")}</option>
+            ${FEEDBACK_TOPICS.map((k) => `<option value="${k}">${t("f.t." + k)}</option>`).join("")}
+          </select></div>
         <div class="field"><label for="f-msg">${t("f.msg")}</label>
           <textarea class="textarea" id="f-msg" maxlength="2000" placeholder="${esc(t("f.msgPh"))}"></textarea></div>
         <div class="field"><label for="f-email">${t("f.email")}</label>
-          <input class="input" id="f-email" type="email" autocomplete="email" placeholder="name@mail.com">
+          <input class="input" id="f-email" type="email" autocomplete="email" placeholder="name@mail.com" value="${esc(auth.user()?.email || "")}">
           <small>${t("f.emailHint")}</small></div>
         <p class="err" id="f-err" hidden></p>
         <button type="submit" class="btn btn-dark btn-lg" id="f-send">${t("f.submit")}</button>
@@ -1015,14 +1106,10 @@ function renderFeedback() {
       <p class="fine" style="margin:0">${t("f.note")}</p>
     </div>`;
   bindLangButton(page);
-  let topic = "";
-  page.querySelectorAll("[data-topic]").forEach((b) => b.addEventListener("click", () => {
-    topic = b.dataset.topic;
-    page.querySelectorAll("[data-topic]").forEach((x) => x.setAttribute("aria-pressed", x === b));
-  }));
+
   $("#f-form").addEventListener("submit", async (e) => {
     e.preventDefault();
-    const err = $("#f-err"), msg = $("#f-msg").value.trim();
+    const err = $("#f-err"), msg = $("#f-msg").value.trim(), topic = $("#f-topic").value;
     if (!topic) { err.textContent = t("f.errTopic"); err.hidden = false; return; }
     if (msg.length < 3) { err.textContent = t("f.errMsg"); err.hidden = false; return; }
     const btn = $("#f-send"); btn.disabled = true; btn.textContent = t("f.sending");

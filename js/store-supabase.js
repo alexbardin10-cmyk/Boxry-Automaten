@@ -13,9 +13,9 @@ function check({ error }) { if (error) throw error; }
 
 async function loadMachines() {
   const c = await sb();
-  const res = await c.from("machines").select("id,data,created_at").order("created_at");
+  const res = await c.from("machines").select("*").order("created_at");
   check(res);
-  cache.machines = res.data.map((r) => ({ ...r.data, id: r.id, createdAt: r.created_at }));
+  cache.machines = res.data.map((r) => ({ ...r.data, id: r.id, createdAt: r.created_at, tenantId: r.tenant_id || null }));
 }
 async function loadReviews() {
   const c = await sb();
@@ -77,10 +77,12 @@ export const storeSupabase = {
     for (const [i, p] of (machine.photos || []).slice(0, MAX_PHOTOS).entries()) {
       photos.push(p.startsWith("data:") ? await uploadPhoto(id, p, i) : p);
     }
-    const { id: _drop, createdAt, ...rest } = machine;
+    const { id: _drop, createdAt, tenantId, ...rest } = machine;
     const data = { ...rest, photos };
     const c = await sb();
-    check(await c.from("machines").upsert({ id, data, updated_at: new Date().toISOString() }));
+    const row = { id, data, updated_at: new Date().toISOString() };
+    if (isNew && user.tenantId) row.tenant_id = user.tenantId; // neuer Automat gehört dem Betreiber
+    check(await c.from("machines").upsert(row));
     // Entfernte Fotos auch im Storage löschen
     if (!isNew) {
       const old = cache.machines.find((m) => m.id === id)?.photos || [];
@@ -88,7 +90,7 @@ export const storeSupabase = {
       if (gone.length) await c.storage.from("photos").remove(gone);
     }
     await loadMachines();
-    return { ...data, id };
+    return { ...data, id, tenantId: tenantId || (isNew ? user.tenantId || null : null) };
   },
 
   async deleteMachine(user, id) {

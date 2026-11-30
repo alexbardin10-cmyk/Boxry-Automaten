@@ -81,3 +81,14 @@ Erst nach Klick auf „Activate Form“ werden die Benachrichtigungen zugestellt
 
 Werden pro Wochentag mit Schalter und Uhrzeit-Auswahl (30-Minuten-Schritte) gepflegt
 (`js/hours.js`). Die App zeigt automatisch „Jetzt geöffnet/geschlossen“.
+
+## Kundenkonten und Betreiber (Update 2)
+
+1. `supabase/migration-02-accounts.sql` im Supabase SQL Editor ausführen.
+2. Supabase → Authentication → URL Configuration: **Site URL** und **Redirect URL** auf
+   `https://alexbardin10-cmyk.github.io/Boxry-Automaten/` setzen (sonst führen die Bestätigungs-Links ins Leere).
+3. Rollen: Gäste ohne Konto · Kunden (Registrierung mit E-Mail-Bestätigung, Passwort ab 6 Zeichen) ·
+   Betreiber-Admins (Tabelle `tenant_members`, dürfen nur Automaten ihres Betreibers pflegen) · Super-Admin (`admins`).
+4. Neuen Betreiber anlegen: siehe Kommentar am Ende der Migrationsdatei.
+5. Der eingebaute Supabase-Mailversand ist auf wenige Mails pro Stunde begrenzt. Für den echten Betrieb unter
+   Authentication → Emails → SMTP Settings einen eigenen Absender (z. B. info@boxry.de) eintragen.
