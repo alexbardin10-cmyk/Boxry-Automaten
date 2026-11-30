@@ -5,7 +5,7 @@
 // Später: dieselben Funktionen gegen eine gemeinsame Datenbank (z. B. Supabase)
 // austauschen, damit alle dieselben Standorte, Bewertungen und Wünsche sehen.
 
-import { SEED_MACHINES, SEED_OFFER } from "./seed.js";
+import { SEED_MACHINES, SEED_OFFER, SEED_LOYALTY } from "./seed.js";
 
 const KEY = "boxry.map.v2";
 const DEVICE_KEY = "boxry.device";
@@ -130,6 +130,14 @@ export const storeLocal = {
     db.offer = { ...offer };
     persist();
   },
+
+  // Treue-Status (lokal nur zur Vorschau)
+  loyalty() { return structuredClone(db.loyalty || SEED_LOYALTY); },
+  saveLoyalty(user, loyalty) { if (!isAdmin(user)) throw new Error("admin-only"); db.loyalty = structuredClone(loyalty); persist(); },
+  async myPurchases() { return null; },
+  async customerStats() { throw new Error("unsupported"); },
+  async customers() { throw new Error("unsupported"); },
+  async adjustPurchases() { throw new Error("unsupported"); },
 
   resetLocal() {
     try { localStorage.removeItem(KEY); } catch (e) {}

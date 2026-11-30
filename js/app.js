@@ -142,7 +142,7 @@ function showTab(tab, silent) {
   $("#page-wishes").hidden = tab !== "wishes";
   $("#page-feedback").hidden = tab !== "feedback";
   document.body.classList.toggle("on-page", tab !== "locations");
-  if (tab === "qr") { renderQr(); setHash("qr"); }
+  if (tab === "qr") { myPurchases.n = null; renderQr(); setHash("qr"); }
   else if (tab === "wishes") { renderWishes(); setHash("wishes"); }
   else if (tab === "feedback") { renderFeedback(); setHash("feedback"); }
   else if (!silent) { setHash(state.selectedId ? "automat-" + state.selectedId : ""); state.map?.resize(); if (!state.selectedId) renderList(); }
@@ -461,6 +461,7 @@ function renderQr() {
           <div class="code-pill"><code>${esc(code)}</code><button type="button" id="qr-copy">${t("qr.copy")}</button></div>
         </div>
       </div>
+      ${loyaltyHtml()}
       ${auth.isAdmin() ? `
       <div class="sheet form">
         <div class="admin-bar"><span class="badge-admin">ADMIN</span><strong>${t("qr.edit")}</strong></div>
@@ -473,6 +474,7 @@ function renderQr() {
     </div>`;
   $("#qr-copy").onclick = () => copyText(code, t("qr.copied"));
   bindLangButton($("#page-qr"));
+  bindLoyalty();
   $("#qr-save")?.addEventListener("click", async () => {
     await store.saveOffer(auth.user(), {
       title: $("#qr-t").value.trim(), sub: $("#qr-s").value.trim(),
@@ -481,6 +483,167 @@ function renderQr() {
     renderQr(); toast(t("qr.savedMsg"));
   });
   void url;
+}
+
+// ============================================================ Treue-Status
+let myPurchases = { userId: null, n: null, loading: false };
+
+function tierInfo(n, tiers) {
+  const sorted = [...tiers].sort((a, b) => a.min - b.min);
+  let current = null, next = null;
+  for (const tr of sorted) { if (n >= tr.min) current = tr; else { next = tr; break; } }
+  return { current, next, sorted };
+}
+
+function tierBenefit(tr) {
+  return [tr.discount ? t("loy.discount", { n: tr.discount }) : "", tr.perk ? esc(tr.perk) : ""].filter(Boolean).join(" + ");
+}
+
+function loyaltyHtml() {
+  const u = auth.user();
+  const { tiers } = store.loyalty();
+  if (!u) {
+    if (!auth.supportsAccounts) return "";
+    return `<div class="sheet loy-teaser">
+      <div><h2 class="d-h" style="margin:0">${t("loy.teaserTitle")}</h2><p class="muted-note">${t("loy.teaserText")}</p></div>
+      <button type="button" class="btn btn-green" id="loy-login">${t("loy.teaserBtn")}</button>
+    </div>`;
+  }
+  if (myPurchases.userId !== u.id) { myPurchases = { userId: u.id, n: null, loading: false }; }
+  if (myPurchases.n === null && !myPurchases.loading) {
+    myPurchases.loading = true;
+    store.myPurchases().then((n) => { myPurchases = { userId: u.id, n: n ?? 0, loading: false, ready: n !== null }; if (state.tab === "qr" && !$("#loy-card")?.dataset.done) renderQr(); });
+  }
+  const n = myPurchases.n ?? 0;
+  const { current, next, sorted } = tierInfo(n, tiers);
+  const from = current?.min ?? 0;
+  const pct = next ? Math.max(4, Math.min(100, Math.round(((n - from) / (next.min - from)) * 100))) : 100;
+  return `<div class="sheet loy-card" id="loy-card" ${myPurchases.n !== null ? 'data-done="1"' : ""}>
+    <div class="loy-head">
+      <div><span class="field-label">${t("loy.yourStatus")}</span>
+        <div class="loy-tier ${current ? "tier-" + esc(current.id) : ""}">${current ? esc(current.name) : t("loy.none")}</div></div>
+      <div class="loy-count"><strong>${myPurchases.n === null ? "…" : n}</strong><span>${t("loy.purchases")}</span></div>
+    </div>
+    ${current ? `<p class="loy-benefit">${t("loy.youGet", { b: tierBenefit(current) })}</p>` : ""}
+    ${next ? `<div class="loy-bar"><span style="width:${pct}%"></span></div>
+      <p class="muted-note">${t("loy.toNext", { n: next.min - n, name: esc(next.name), b: tierBenefit(next) })}</p>` : `<p class="muted-note">${t("loy.top")}</p>`}
+    <div class="loy-list">${sorted.map((tr) => `
+      <div class="loy-row${current?.id === tr.id ? " on" : ""}">
+        <span class="loy-dot tier-${esc(tr.id)}"></span>
+        <strong>${esc(tr.name)}</strong>
+        <span class="loy-min">${t("loy.from", { n: tr.min })}</span>
+        <span class="loy-b">${tierBenefit(tr)}</span>
+      </div>`).join("")}</div>
+    <p class="fine" style="margin:0">${t("loy.note")}</p>
+    ${u.superAdmin ? `<button type="button" class="btn btn-soft btn-sm" id="loy-edit" style="justify-self:start">${I.edit}${t("loy.edit")}</button>` : ""}
+  </div>`;
+}
+
+function bindLoyalty() {
+  $("#loy-login")?.addEventListener("click", () => openLogin("signup"));
+  $("#loy-edit")?.addEventListener("click", openLoyaltyEditor);
+}
+
+function openLoyaltyEditor() {
+  const cfgL = store.loyalty();
+  const row = (tr) => `<div class="loy-erow">
+      <input class="input" data-k="name" value="${esc(tr.name)}" aria-label="${t("loy.eName")}" placeholder="${t("loy.eName")}">
+      <input class="input" data-k="min" type="number" min="0" inputmode="numeric" value="${tr.min}" aria-label="${t("loy.eMin")}">
+      <input class="input" data-k="discount" type="number" min="0" max="100" inputmode="numeric" value="${tr.discount}" aria-label="${t("loy.eDiscount")}">
+      <input class="input" data-k="perk" value="${esc(tr.perk || "")}" aria-label="${t("loy.ePerk")}" placeholder="${t("loy.ePerk")}">
+    </div>`;
+  const card = openModal(`
+    <div class="m-head">
+      <div class="titles"><h2 id="modal-title">${t("loy.edit")}</h2><p>${t("loy.editText")}</p></div>
+      <button type="button" class="round-btn" data-close aria-label="${t("close")}">${I.close}</button>
+    </div>
+    <div class="m-body form">
+      <div class="loy-erow loy-ehead"><span>${t("loy.eName")}</span><span>${t("loy.eMin")}</span><span>${t("loy.eDiscount")}</span><span>${t("loy.ePerk")}</span></div>
+      <div id="loy-rows">${cfgL.tiers.map(row).join("")}</div>
+      <p class="err" id="loy-err" hidden></p>
+      <button type="button" class="btn btn-dark btn-lg btn-block" id="loy-save">${t("qr.save")}</button>
+    </div>`, { narrow: true });
+  $("#loy-save", card).addEventListener("click", async () => {
+    const tiers = [...card.querySelectorAll("#loy-rows .loy-erow")].map((r, i) => {
+      const v = (k) => r.querySelector(`[data-k="${k}"]`).value.trim();
+      return { id: cfgL.tiers[i]?.id || "tier" + i, name: v("name"), min: Math.max(0, parseInt(v("min"), 10) || 0), discount: Math.max(0, Math.min(100, parseInt(v("discount"), 10) || 0)), perk: v("perk") };
+    }).filter((x) => x.name);
+    try { await store.saveLoyalty(auth.user(), { tiers }); closeModal(); renderQr(); toast(t("qr.savedMsg")); }
+    catch (e) { const el = $("#loy-err", card); el.textContent = t("toast.saveErr"); el.hidden = false; }
+  });
+}
+
+// ============================================================ Kundenübersicht (Super-Admin)
+function fmtDate(d, withTime) {
+  if (!d) return "–";
+  return new Date(d).toLocaleString(locale(), withTime ? { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" } : { day: "numeric", month: "short", year: "numeric" });
+}
+
+async function openCustomers() {
+  const card = openModal(`
+    <div class="m-head">
+      <div class="titles"><h2 id="modal-title">${t("cu.title")}</h2><p>${t("cu.text")}</p></div>
+      <button type="button" class="round-btn" data-close aria-label="${t("close")}">${I.close}</button>
+    </div>
+    <div class="m-body form">
+      <div class="cu-stats" id="cu-stats">${["total", "confirmed", "active_30d", "new_7d"].map((k) => `<div class="cu-stat"><strong data-s="${k}">…</strong><span>${t("cu.s." + k)}</span></div>`).join("")}</div>
+      <input class="input" id="cu-q" type="search" placeholder="${esc(t("cu.search"))}" autocomplete="off">
+      <div class="cu-list" id="cu-list"><p class="muted-note">${t("cu.loading")}</p></div>
+    </div>`);
+  const tiers = store.loyalty().tiers;
+  const list = $("#cu-list", card);
+  let rows = [];
+  const rowHtml = (c) => {
+    const tr = tierInfo(Number(c.purchases), tiers).current;
+    return `<div class="cu-row" data-id="${esc(c.id)}">
+      <button type="button" class="cu-main" data-open="${esc(c.id)}">
+        <span class="acc-avatar sm">${esc((c.name || c.email || "?").charAt(0).toUpperCase())}</span>
+        <span class="cu-meta"><strong>${esc(c.name || t("cu.noName"))}</strong><span>${esc(c.email)}</span></span>
+        <span class="cu-right"><strong>${c.purchases}</strong><span>${tr ? esc(tr.name) : t("cu.purchasesShort")}</span></span>
+      </button>
+      <div class="cu-detail" hidden>
+        <div class="cu-facts">
+          <span>${t("cu.registered")}: <strong>${fmtDate(c.created_at)}</strong></span>
+          <span>${t("cu.lastLogin")}: <strong>${fmtDate(c.last_sign_in_at, true)}</strong></span>
+          <span>${t("cu.confirmed")}: <strong>${c.confirmed ? t("cu.yes") : t("cu.no")}</strong></span>
+        </div>
+        <div class="cu-actions"><span class="field-label">${t("cu.purchases")}</span>
+          <button type="button" class="btn btn-soft btn-sm" data-adj="-1">−1</button>
+          <button type="button" class="btn btn-soft btn-sm" data-adj="1">+1</button>
+          <button type="button" class="btn btn-soft btn-sm" data-adj="5">+5</button>
+          <button type="button" class="btn btn-soft btn-sm" data-adj="10">+10</button>
+        </div>
+      </div>
+    </div>`;
+  };
+  const render = () => {
+    list.innerHTML = rows.length ? rows.map(rowHtml).join("") : `<p class="muted-note">${t("cu.empty")}</p>`;
+    list.querySelectorAll("[data-open]").forEach((b) => b.addEventListener("click", () => { const d = b.parentElement.querySelector(".cu-detail"); d.hidden = !d.hidden; }));
+    list.querySelectorAll("[data-adj]").forEach((b) => b.addEventListener("click", async () => {
+      const row = b.closest(".cu-row"); const id = row.dataset.id;
+      b.disabled = true;
+      try {
+        const n = await store.adjustPurchases(id, Number(b.dataset.adj));
+        const c = rows.find((x) => x.id === id); c.purchases = n;
+        render();
+        list.querySelector(`.cu-row[data-id="${CSS.escape(id)}"] .cu-detail`).hidden = false;
+        loadStats();
+      } catch (e) { toast(t("toast.saveErr")); b.disabled = false; }
+    }));
+  };
+  const fail = () => { list.innerHTML = `<p class="err">${t("cu.err")}</p>`; };
+  const load = async (q) => {
+    try { rows = await store.customers(q); render(); } catch (e) { console.error(e); fail(); }
+  };
+  const loadStats = async () => {
+    try {
+      const st = await store.customerStats();
+      card.querySelectorAll("[data-s]").forEach((el) => (el.textContent = st[el.dataset.s] ?? 0));
+    } catch (e) { card.querySelectorAll("[data-s]").forEach((el) => (el.textContent = "–")); }
+  };
+  let timer;
+  $("#cu-q", card).addEventListener("input", (e) => { clearTimeout(timer); timer = setTimeout(() => load(e.target.value.trim()), 250); });
+  loadStats(); load("");
 }
 
 // ============================================================ Produktwünsche
@@ -558,6 +721,7 @@ function openMenu() {
           <span class="acc-role${u.role === "admin" ? " is-admin" : ""}">${roleLabel(u)}</span>
         </div>
         ${u.role === "admin" ? `<p class="muted-note">${t("m.adminText")}</p>` : ""}
+        ${u.superAdmin && store.mode === "supabase" ? `<button type="button" class="btn btn-dark btn-block" id="a-customers">${I.user}${t("cu.title")}</button>` : ""}
         <button type="button" class="btn btn-soft btn-block" id="a-out">${I.logout}${t("m.signOut")}</button>
         ${store.mode === "local" && u.role === "admin" ? `<button type="button" class="link-btn" id="a-reset" style="justify-self:start;color:var(--muted);font-size:13px">${t("m.reset")}</button>` : ""}
       ` : `
@@ -575,6 +739,7 @@ function openMenu() {
     setLang(b.dataset.lang); closeModal(); rerender();
   }));
   $("#a-login", card)?.addEventListener("click", () => openLogin("signin"));
+  $("#a-customers", card)?.addEventListener("click", openCustomers);
   $("#a-out", card)?.addEventListener("click", async () => { await auth.signOut(); closeModal(); toast(t("m.signedOut")); });
   $("#a-reset", card)?.addEventListener("click", async () => {
     store.resetLocal(); state.machines = await store.listMachines(); refreshMarkers(); closeModal(); closeDetail(); rerender(); toast(t("m.resetDone"));

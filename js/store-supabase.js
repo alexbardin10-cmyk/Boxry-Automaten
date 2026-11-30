@@ -1,12 +1,12 @@
 // Datenschicht mit Supabase: alle Besucher sehen denselben Stand.
 // Lesen geht in einen Zwischenspeicher (cache), damit die Oberfläche schnell bleibt.
 import { supa, deviceId } from "./supa.js";
-import { SEED_OFFER } from "./seed.js";
+import { SEED_OFFER, SEED_LOYALTY } from "./seed.js";
 
 const MAX_PHOTOS = 5;
 const DEVICE = deviceId();
 
-const cache = { machines: [], reviews: [], wishes: [], myVotes: new Set(), myRatings: new Map(), author: "", offer: SEED_OFFER };
+const cache = { machines: [], reviews: [], wishes: [], myVotes: new Set(), myRatings: new Map(), author: "", offer: SEED_OFFER, loyalty: SEED_LOYALTY };
 
 async function sb() { return supa(); }
 function check({ error }) { if (error) throw error; }
@@ -39,9 +39,12 @@ async function loadMine() {
 }
 async function loadOffer() {
   const c = await sb();
-  const res = await c.from("settings").select("value").eq("key", "offer").maybeSingle();
+  const res = await c.from("settings").select("key,value").in("key", ["offer", "loyalty"]);
   check(res);
-  if (res.data?.value) cache.offer = res.data.value;
+  for (const r of res.data) {
+    if (r.key === "offer" && r.value) cache.offer = r.value;
+    if (r.key === "loyalty" && r.value?.tiers) cache.loyalty = r.value;
+  }
 }
 
 // Foto (data:-URL) in den Storage laden, öffentliche URL zurück
@@ -153,6 +156,38 @@ export const storeSupabase = {
     const c = await sb();
     check(await c.from("settings").upsert({ key: "offer", value: offer }));
     cache.offer = { ...offer };
+  },
+
+  // Treue-Status
+  loyalty() { return structuredClone(cache.loyalty); },
+  async saveLoyalty(user, loyalty) {
+    if (!user?.superAdmin) throw new Error("admin-only");
+    const c = await sb();
+    check(await c.from("settings").upsert({ key: "loyalty", value: loyalty }));
+    cache.loyalty = structuredClone(loyalty);
+  },
+  /** Anzahl Käufe des angemeldeten Kunden (null, wenn noch nicht eingerichtet) */
+  async myPurchases() {
+    const c = await sb();
+    const r = await c.rpc("my_loyalty");
+    return r.error ? null : r.data?.purchases ?? 0;
+  },
+
+  // Kundenübersicht (nur Super-Admin; die Datenbank prüft das selbst)
+  async customerStats() {
+    const c = await sb();
+    const r = await c.rpc("admin_customer_stats");
+    check(r); return r.data;
+  },
+  async customers(search = "", limit = 50, offset = 0) {
+    const c = await sb();
+    const r = await c.rpc("admin_customers", { p_search: search, p_limit: limit, p_offset: offset });
+    check(r); return r.data;
+  },
+  async adjustPurchases(userId, count) {
+    const c = await sb();
+    const r = await c.rpc("admin_adjust_purchases", { p_user: userId, p_count: count });
+    check(r); return r.data;
   },
 
   resetLocal() {},

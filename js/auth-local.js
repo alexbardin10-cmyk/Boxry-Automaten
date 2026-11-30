@@ -42,7 +42,7 @@ export const authLocal = {
   async signIn(email, password) {
     const ok = String(email).trim().toLowerCase() === ADMIN_EMAIL && (await sha256(password)) === ADMIN_PASSWORD_SHA256;
     if (!ok) throw new Error("wrong");
-    setCurrent({ id: "admin", email: ADMIN_EMAIL, name: "Boxry Team", role: "admin" });
+    setCurrent({ id: "admin", email: ADMIN_EMAIL, name: "Boxry Team", role: "admin", superAdmin: true });
     return current;
   },
 

@@ -47,3 +47,12 @@ export const SEED_OFFER = {
   sub: { en: "Valid at all Boxry machines", de: "Gültig an allen Boxry Automaten" },
   code: "BOXRY10",
 };
+
+// Treue-Status: ab "min" Käufen gilt die Stufe. Als Admin in der App änderbar.
+export const SEED_LOYALTY = {
+  tiers: [
+    { id: "bronze", name: "Bronze", min: 10, discount: 10, perk: "" },
+    { id: "silver", name: "Silber", min: 50, discount: 25, perk: "" },
+    { id: "gold", name: "Gold", min: 150, discount: 25, perk: "Gratisprodukt" },
+  ],
+};
