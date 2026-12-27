@@ -1,39 +1,67 @@
 // ============================================================
-//  VENDON-SCHNITTSTELLE  (noch leer – wird nach API-Kauf befüllt)
+//  VENDON-SCHNITTSTELLE: Bestand und Preise live aus dem Automaten
 // ============================================================
 //
-// Ziel: pro Automat live anzeigen, wie viele Stück je Produkt noch da sind
-// und was es aktuell kostet.
+// Vendon -> Boxry-Server (holt alle 30 Minuten den Bestand) -> diese App.
+// Der Vendon-Schlüssel liegt nur auf dem Server, nie hier im Browser-Code.
 //
-// So wird es angeschlossen:
-// 1. Jeder Automat bekommt im Admin-Formular seine Vendon-Geräte-ID.
-// 2. Ein kleiner Proxy (z. B. Supabase Edge Function) hält den Vendon-API-Key
-//    geheim und ruft die Vendon-API auf. Der Browser fragt nur den Proxy.
-// 3. fetchLive() unten liefert dieses Format zurück:
-//
+// Der Server liefert je Automat:
 //    {
-//      updatedAt: "2026-11-29T17:40:00Z",
+//      updatedAt: "2026-12-27T23:18:41+01:00",
 //      products: [
-//        { sku: "...", name: "Coca-Cola", size: "0,5 l", price: 2.5, stock: 7, capacity: 10 },
+//        { name: "Coca Cola", size: "", group: "drinks", price: 3.5, priceVaries: false, stock: 5 },
 //      ]
 //    }
+// priceVaries: Das Produkt liegt in mehreren Fächern mit verschiedenen Preisen, price ist der kleinste.
+// stock: null, wenn Vendon keine Stückzahl kennt.
 //
-// Die Oberfläche (Sortiment-Ansicht) zeigt dann Bestand und Preis aus Vendon
-// statt der manuell gepflegten Liste.
+// Neuer Automat: Vendon-Geräte-ID im Admin-Formular eintragen oder in config.js
+// unter VENDON.MACHINES. Ist der Server nicht erreichbar oder der Bestand zu alt,
+// zeigt die App die von Hand gepflegte Liste.
+
+const CACHE_MS = 2 * 60 * 1000;
+const TIMEOUT_MS = 6000;
 
 const cfg = () => window.BOXRY_CONFIG?.VENDON || {};
+const cache = new Map(); // Vendon-ID -> { at, data }
 
 export const vendon = {
   isConnected() {
     return Boolean(cfg().ENABLED && cfg().PROXY_URL);
   },
 
+  /** Vendon-Geräte-ID eines Automaten ("" = nicht verbunden) */
+  idFor(machine) {
+    return String(machine?.vendonId || cfg().MACHINES?.[machine?.id] || "").trim();
+  },
+
+  /** Zuletzt geladener Bestand, ohne Abruf */
+  cached(vendonMachineId) {
+    return cache.get(vendonMachineId)?.data || null;
+  },
+
   /** @returns {Promise<null | {updatedAt:string, products:Array}>} */
   async fetchLive(vendonMachineId) {
     if (!this.isConnected() || !vendonMachineId) return null;
-    // TODO(Vendon): Endpunkt und Feldnamen nach Vendon-Dokumentation anpassen.
-    const res = await fetch(`${cfg().PROXY_URL}/machines/${encodeURIComponent(vendonMachineId)}/stock`);
-    if (!res.ok) throw new Error("Vendon nicht erreichbar");
-    return res.json();
+    const hit = cache.get(vendonMachineId);
+    if (hit && Date.now() - hit.at < CACHE_MS) return hit.data;
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
+    try {
+      const res = await fetch(`${cfg().PROXY_URL}/machines/${encodeURIComponent(vendonMachineId)}/stock`, { signal: ctrl.signal });
+      if (!res.ok) throw new Error("Vendon-Bestand nicht verfügbar (" + res.status + ")");
+      const data = await res.json();
+      cache.set(vendonMachineId, { at: Date.now(), data });
+      return data;
+    } catch (e) {
+      cache.delete(vendonMachineId); // lieber die gepflegte Liste als einen veralteten Bestand
+      throw e;
+    } finally { clearTimeout(timer); }
+  },
+
+  /** Bestand aller verbundenen Automaten laden, Fehler einzelner Automaten sind egal */
+  async preload(machines) {
+    if (!this.isConnected()) return;
+    await Promise.allSettled(machines.map((m) => this.fetchLive(this.idFor(m))));
   },
 };

@@ -76,6 +76,8 @@ async function init() {
   renderAdminUi();
   auth.onChange(() => { renderAdminUi(); rerender(); });
   routeFromHash();
+  // Live-Bestand im Hintergrund holen, danach stimmt die Anzahl der Produkte
+  vendon.preload(state.machines).then(() => { if (state.tab === "locations" && $("#modal").hidden) rerender(); });
   // Rückkehr aus einer Bestätigungs- oder Passwort-Mail
   const ev = auth.takePendingEvent();
   if (ev === "recovery") openNewPassword();
@@ -84,7 +86,7 @@ async function init() {
   // Gemeinsamer Stand: beim Zurückkehren in die App und jede Minute neu laden
   const sync = async () => {
     if (store.mode !== "supabase" || document.hidden || !$("#modal").hidden || document.body.classList.contains("picking")) return;
-    try { await store.refresh(); state.machines = await store.listMachines(); refreshMarkers(); rerender(); } catch (e) { console.warn(e); }
+    try { await store.refresh(); state.machines = await store.listMachines(); await vendon.preload(state.machines); refreshMarkers(); rerender(); } catch (e) { console.warn(e); }
   };
   document.addEventListener("visibilitychange", sync);
   setInterval(sync, 60000);
@@ -199,7 +201,7 @@ function cardHtml(m) {
       <div class="card-meta">
         <span class="tag">${catLabel(m.category)}</span>
         ${r.count ? `<span class="rating-inline">${I.star}${num1().format(r.avg)}</span>` : `<span style="color:var(--muted)">${t("new")}</span>`}
-        <span class="dot-sep"></span><span>${t("products.n", { n: (m.products || []).length })}</span>
+        <span class="dot-sep"></span><span>${t("products.n", { n: productCount(m) })}</span>
       </div>
     </div>
   </button>`;
@@ -274,7 +276,7 @@ function renderDetail(m) {
 
     <div class="d-actions">
       <button type="button" class="btn btn-dark btn-lg btn-block btn-sortiment" id="d-sortiment">
-        ${I.basket}<span>${t("d.sortiment")}</span><span class="count">${(m.products || []).length}</span>${I.chevron}
+        ${I.basket}<span>${t("d.sortiment")}</span><span class="count">${productCount(m)}</span>${I.chevron}
       </button>
       <div class="d-actions-row">
         <a class="btn btn-soft" href="https://www.google.com/maps/dir/?api=1&destination=${m.lat},${m.lng}" target="_blank" rel="noopener">${I.route}${t("d.route")}</a>
@@ -360,7 +362,7 @@ function starsStatic(avg) {
 async function openSortiment(m) {
   let live = null;
   if (vendonLive(m)) {
-    try { live = await vendon.fetchLive(m.vendonId); } catch (e) { console.warn(e); }
+    try { live = await vendon.fetchLive(vendon.idFor(m)); } catch (e) { console.warn(e); }
   }
   // Mit Vendon: nur die Produkte, die wirklich im Automaten sind
   const source = live ? live.products.map((p, i) => ({ id: "v" + i, group: p.group || "other", ...p })) : (m.products || []);
@@ -387,10 +389,10 @@ async function openSortiment(m) {
           ${items.map((p) => {
             const l = liveByName.get(p.name);
             const price = l?.price ?? p.price;
-            return `<div class="p-tile${l && l.stock <= 0 ? " is-out" : ""}">
+            return `<div class="p-tile${l && l.stock != null && l.stock <= 0 ? " is-out" : ""}">
               <div class="p-name">${esc(p.name)}</div>
               <div class="p-size">${esc(p.size || "")}</div>
-              <div class="p-foot"><span class="p-price">${euro().format(price)}</span>${stockHtml(l)}</div>
+              <div class="p-foot"><span class="p-price">${l?.priceVaries ? t("s.from", { p: euro().format(price) }) : euro().format(price)}</span>${stockHtml(l)}</div>
             </div>`;
           }).join("")}
           </div>
@@ -423,7 +425,7 @@ async function openSortiment(m) {
 }
 
 function stockHtml(l) {
-  if (!l) return "";
+  if (!l || l.stock == null) return "";
   const cls = l.stock <= 0 ? "out" : l.stock <= 2 ? "low" : "ok";
   const txt = l.stock <= 0 ? t("s.soldOut") : t("s.left", { n: l.stock });
   return `<span class="stock ${cls}"><i></i>${txt}</span>`;
@@ -1171,7 +1173,9 @@ function readHours(card) {
   return out;
 }
 
-function vendonLive(m) { return vendon.isConnected() && Boolean(m?.vendonId); }
+function vendonLive(m) { return vendon.isConnected() && Boolean(vendon.idFor(m)); }
+/** Anzahl Produkte: live aus Vendon, sonst aus der gepflegten Liste */
+function productCount(m) { return (vendon.cached(vendon.idFor(m))?.products || m.products || []).length; }
 
 // ============================================================ Bewertungen
 function reviewHtml(r) {
