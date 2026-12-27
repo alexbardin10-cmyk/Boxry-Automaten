@@ -678,3 +678,38 @@ body.picking .tabbar { display: none; }
 .cu-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .cu-actions .field-label { margin-right: 6px; }
 .cu-actions .btn { min-width: 52px; background: var(--surface); border: 1px solid var(--line); }
+
+/* ---------- Automaten-Ansicht und Produktbilder ---------- */
+.view-switch { margin: 14px 0 12px; }
+.vm { background: #0b0d0c; border-radius: 18px; padding: 10px 10px 16px; }
+.vm-glass { border-radius: 10px; padding: 8px 6px 4px; background: linear-gradient(#1b201e, #101312); box-shadow: inset 0 2px 0 var(--green), inset 0 0 0 1px #2b312e; display: grid; gap: 8px; }
+.vm-row { display: grid; grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); }
+.vm-slot { appearance: none; border: 0; background: none; padding: 0; margin: 0; min-width: 0; font: inherit; color: #fff; cursor: pointer; display: grid; grid-template-rows: 84px auto; }
+.vm-pic { display: flex; align-items: flex-end; justify-content: center; padding: 0 1px; min-width: 0; height: 84px; }
+.vm-pic img { display: block; max-width: 100%; height: calc(84px * var(--h, 1)); object-fit: contain; object-position: bottom; }
+.vm-tag { display: block; text-align: center; font-size: 10px; line-height: 16px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; background: #e9edeb; color: #0b0d0c; border-top: 2px solid #8d9691; overflow: hidden; }
+.vm-slot[aria-pressed="true"] .vm-tag { background: var(--green); color: var(--green-ink); }
+.vm-slot[aria-pressed="true"] .vm-pic { background: linear-gradient(transparent, rgba(11,218,98,.32)); }
+.vm-slot:focus-visible { outline: 2px solid var(--green); outline-offset: -2px; border-radius: 6px; }
+.vm-slot.is-out .vm-pic { opacity: .22; filter: grayscale(1); }
+.vm-slot.is-out .vm-tag { background: #4a504d; color: #cfd5d2; }
+.pic-none { align-self: flex-end; width: 92%; height: 58px; border-radius: 5px; background: #2b312e; color: #e9edeb; font-size: 8px; line-height: 1.15; font-weight: 600; display: grid; place-items: center; text-align: center; overflow: hidden; overflow-wrap: anywhere; padding: 2px; }
+.pic-ball { width: min(100%, 34px); display: block; line-height: 0; }
+.vm-info { position: sticky; bottom: -20px; margin: 12px -22px -20px; padding: 12px 22px calc(12px + var(--safe-b)); background: var(--surface); border-top: 1px solid var(--line); display: grid; grid-template-columns: 56px 1fr auto; gap: 12px; align-items: center; min-height: 80px; }
+.vm-info .vi-pic { width: 56px; height: 56px; border-radius: 10px; background: var(--surface-2); display: grid; place-items: center; overflow: hidden; }
+.vi-pic img { max-width: 48px; max-height: 48px; object-fit: contain; }
+.vi-pic .pic-none { width: 100%; height: 100%; border-radius: 0; background: var(--surface-2); color: var(--ink-2); }
+.vm-info .vi-price { font-weight: 700; font-size: 17px; text-align: right; }
+.vm-info .vi-price .stock { display: flex; justify-content: flex-end; font-weight: 400; }
+.vm-info .hint { grid-column: 1 / -1; text-align: center; color: var(--muted); font-size: 14px; }
+.p-tile.has-pic { grid-template-columns: 44px minmax(0, 1fr); column-gap: 10px; }
+.p-tile .p-name { overflow-wrap: anywhere; hyphens: auto; }
+.p-tile.has-pic > .p-pic { grid-row: 1 / span 3; width: 44px; height: 64px; align-self: center; display: grid; place-items: center; overflow: hidden; }
+.p-tile.has-pic > :not(.p-pic) { grid-column: 2; }
+.p-pic img { max-width: 44px; max-height: 64px; object-fit: contain; }
+.p-pic .pic-ball { width: 34px; }
+.p-pic .pic-none { width: 100%; height: 52px; background: #fff; color: var(--muted); font-size: 0; }
+.p-pic .pic-none::before { content: attr(data-i); font-size: 18px; }
+@media (max-width: 420px) { .vm-tag { font-size: 9.5px; letter-spacing: -.03em; } }
+@media (max-width: 760px) { .vm-info { bottom: -18px; margin: 12px -16px -18px; padding-inline: 16px; } }
+@media (min-width: 761px) { .vm-slot { grid-template-rows: 104px auto; } .vm-pic { height: 104px; } .vm-pic img { height: calc(104px * var(--h, 1)); } .vm-tag { font-size: 11px; } }

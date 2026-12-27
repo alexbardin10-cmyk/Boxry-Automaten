@@ -60,6 +60,14 @@ den Server (`js/vendon.js`). Der Vendon-Schlüssel liegt nur auf dem Server und 
 - Ist der Server nicht erreichbar oder der Bestand älter als 3 Stunden, erscheint wieder die gepflegte Liste.
 - Abschalten: `VENDON.ENABLED = false`.
 
+### Automaten-Ansicht und Produktbilder
+
+- „Sortiment“ zeigt verbundene Automaten wie in echt: Reihe A oben, Platz 0 links (Fachnummern aus Vendon).
+  Umbelegungen in Vendon erscheinen automatisch. Daneben gibt es weiter die Liste mit Suche.
+- Bilder liegen in `assets/products/`, die Zuordnung Produktname → Bild steht in `js/product-images.js`.
+  Ohne Bild erscheint ein Schild mit dem Produktnamen.
+- Die Fotos stammen von Open Food Facts (CC BY-SA). Quellen: `assets/products/QUELLEN.md`, der Hinweis unter dem Sortiment muss bleiben.
+
 ## Dateien
 
 - `index.html`, `styles.css` – Oberfläche
@@ -70,6 +78,8 @@ den Server (`js/vendon.js`). Der Vendon-Schlüssel liegt nur auf dem Server und 
 - `js/i18n.js` – Texte in allen Sprachen
 - `js/geocode.js` – Orts- und Adresssuche
 - `js/vendon.js` – Vendon-Schnittstelle
+- `js/machine-view.js` – Automaten-Ansicht
+- `js/product-images.js` – Zuordnung der Produktbilder
 - `js/seed.js` – Beispielautomat Pineapple Park mit Sortiment (Beispielpreise)
 
 ## E-Mail-Benachrichtigungen
