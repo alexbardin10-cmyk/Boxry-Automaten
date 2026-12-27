@@ -26,7 +26,7 @@ Aktuell gehostet über GitHub Pages: Jeder Push auf `main` ist nach 1–2 Minute
 ## Zugang
 
 - Gäste: kein Login nötig.
-- Admin: info@boxry.de. Das Passwort steht nicht im Code, nur eine Prüfsumme (js/auth.js).
+- Admin: info@boxry.de. Die Anmeldung läuft über Supabase, das Passwort steht nicht im Code.
 - Noch speichert jeder Browser seine eigenen Daten (localStorage). Damit Standorte, Bewertungen
   und Wünsche für alle gleich sind, braucht es eine gemeinsame Datenbank (siehe unten).
 
@@ -50,13 +50,15 @@ Empfohlen: Supabase (kostenloser Tarif reicht).
   nur `admin` darf `machines`/`photos` schreiben, jeder angemeldete Nutzer nur seine eigene Bewertung.
 - Dann `js/store.js` und `js/auth.js` auf Supabase umstellen; die Oberfläche bleibt gleich.
 
-## Vendon-Anbindung (Platzhalter)
+## Vendon-Anbindung
 
-`js/vendon.js` ist die vorbereitete Stelle. Sobald der API-Zugang da ist:
-1. Kleinen Proxy bauen (z. B. Supabase Edge Function), der den Vendon-Key geheim hält.
-2. `config.js → VENDON.ENABLED = true` und `PROXY_URL` setzen.
-3. Im Admin-Formular je Automat die Vendon-Geräte-ID eintragen.
-Die Sortiment-Ansicht zeigt dann Bestand („7 verfügbar“, „Ausverkauft“) und Live-Preise.
+Bestand und Preise kommen live aus Vendon: Der Boxry-Server holt sie alle 30 Minuten, die App fragt nur
+den Server (`js/vendon.js`). Der Vendon-Schlüssel liegt nur auf dem Server und gehört nie in dieses Projekt.
+
+- Zuordnung Automat → Vendon-Geräte-ID: im Admin-Formular oder in `config.js` unter `VENDON.MACHINES`.
+- Verbundene Automaten zeigen Bestand („7 verfügbar“, „Ausverkauft“) und Live-Preise statt der gepflegten Liste.
+- Ist der Server nicht erreichbar oder der Bestand älter als 3 Stunden, erscheint wieder die gepflegte Liste.
+- Abschalten: `VENDON.ENABLED = false`.
 
 ## Dateien
 
@@ -67,7 +69,7 @@ Die Sortiment-Ansicht zeigt dann Bestand („7 verfügbar“, „Ausverkauft“)
 - `js/store.js`, `js/auth.js` – Daten und Admin-Login
 - `js/i18n.js` – Texte in allen Sprachen
 - `js/geocode.js` – Orts- und Adresssuche
-- `js/vendon.js` – Vendon-Schnittstelle (leer)
+- `js/vendon.js` – Vendon-Schnittstelle
 - `js/seed.js` – Beispielautomat Pineapple Park mit Sortiment (Beispielpreise)
 
 ## E-Mail-Benachrichtigungen

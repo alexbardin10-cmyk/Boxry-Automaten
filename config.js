@@ -18,13 +18,17 @@ window.BOXRY_CONFIG = {
   START_CENTER: { lat: 48.1405, lng: 11.5480 },
   START_ZOOM: 12,
 
-  // Vendon-Telemetrie: wird befüllt, sobald der API-Zugang gekauft ist.
-  // Siehe js/vendon.js. Den API-Key NIE hier im Browser-Code ablegen,
-  // sondern über einen kleinen Server/Proxy (z. B. Supabase Edge Function).
+  // Vendon: Bestand und Preise live, siehe js/vendon.js. Der Boxry-Server holt die Daten.
+  // Den Vendon-API-Key NIE hier im Browser-Code ablegen.
   VENDON: {
-    ENABLED: false,
-    PROXY_URL: "", // z. B. "https://<projekt>.supabase.co/functions/v1/vendon"
-    REFRESH_SECONDS: 120,
+    ENABLED: true,
+    PROXY_URL: "https://92-5-173-180.sslip.io/public/vendon",
+    // Automat in der App -> Vendon-Geräte-ID (gilt, wenn im Admin-Formular keine steht)
+    MACHINES: {
+      "pineapple-park": "520741",
+      "lucky-star-das-anders-zbvz": "549613",
+      "casa-padel-johanneskirchen-cjv6": "574308",
+    },
   },
 
   // Echte Konten & gemeinsame Datenbank (später): Supabase-Projekt eintragen.
