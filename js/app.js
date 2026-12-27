@@ -3,6 +3,7 @@ import { store, MAX_PHOTOS_PER_MACHINE } from "./store.js";
 import { auth } from "./auth.js";
 import { geocode } from "./geocode.js";
 import { vendon } from "./vendon.js";
+import { machineHtml, productPicture } from "./machine-view.js";
 import { t, tn, tx, getLang, setLang, LANGUAGES, locale } from "./i18n.js";
 import { DAYS, TIMES, isStructured, defaultHours, dayName, summarize, isOpenNow } from "./hours.js";
 import { notify } from "./notify.js";
@@ -369,13 +370,24 @@ async function openSortiment(m) {
   const products = source.map((p) => ({ ...p, group: groupKey(p.group) }));
   const groups = PRODUCT_GROUPS.filter((g) => products.some((p) => p.group === g));
   const liveByName = new Map((live?.products || []).map((p) => [p.name, p]));
+  const layout = live?.layout?.length ? live.layout : null;
+  let mode = layout ? "machine" : "list";
   let query = "";
   let active = "all";
+  const viewSwitch = () => layout ? `<div class="segmented view-switch">${[["machine", "s.viewMachine"], ["list", "s.viewList"]].map(([k, l]) => `<button type="button" data-view="${k}" aria-pressed="${k === mode}">${t(l)}</button>`).join("")}</div>` : "";
+  const photoCredit = () => t("s.photoCredit").replace("Open Food Facts", '<a href="assets/products/QUELLEN.md" target="_blank" rel="noopener">Open Food Facts</a>');
+  const liveNote = () => `<div class="vendon-note"><div class="vi">${I.live}</div><div><strong>${t("s.liveTitle")}</strong><span>${t("s.liveAt", { time: new Date(live.updatedAt).toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" }) })}</span></div></div>`;
+  const slotText = (slots) => t("s.slot", { s: slots.length > 1 ? `${slots[0]}–${slots[slots.length - 1]}` : slots[0] });
+  const machineBody = () => `${liveNote()}${viewSwitch()}
+    ${machineHtml(layout, { price: (p) => euro().format(p), slotLabel: (s) => t("s.slot", { s }), soldOut: t("s.soldOut") })}
+    <p class="fine">${t("s.fineLive")} ${photoCredit()}</p>
+    <div class="vm-info" id="vm-info" aria-live="polite"><span class="hint">${t("s.tapHint")}</span></div>`;
 
   const body = () => {
+    if (mode === "machine") return machineBody();
     const shown = active === "all" ? groups : [active];
     return `
-      ${live ? `<div class="vendon-note"><div class="vi">${I.live}</div><div><strong>${t("s.liveTitle")}</strong><span>${t("s.liveAt", { time: new Date(live.updatedAt).toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" }) })}</span></div></div>`
+      ${live ? liveNote() + viewSwitch()
       : `<div class="vendon-note"><div class="vi">${I.live}</div><div><strong>${t("s.soonTitle")}</strong><span>${t("s.soonText")}</span></div></div>`}
       ${groups.length > 1 ? `<div class="seg">${["all", ...groups].map((g) => `<button type="button" class="chip" data-g="${g}" aria-pressed="${g === active}">${g === "all" ? t("s.all") : t("grp." + g)}</button>`).join("")}</div>` : ""}
       ${products.length > 8 ? `<input class="input p-search" id="s-q" type="search" placeholder="${esc(t("s.search"))}" value="${esc(query)}">` : ""}
@@ -389,7 +401,8 @@ async function openSortiment(m) {
           ${items.map((p) => {
             const l = liveByName.get(p.name);
             const price = l?.price ?? p.price;
-            return `<div class="p-tile${l && l.stock != null && l.stock <= 0 ? " is-out" : ""}">
+            return `<div class="p-tile has-pic${l && l.stock != null && l.stock <= 0 ? " is-out" : ""}">
+              <div class="p-pic">${productPicture(p.name)}</div>
               <div class="p-name">${esc(p.name)}</div>
               <div class="p-size">${esc(p.size || "")}</div>
               <div class="p-foot"><span class="p-price">${l?.priceVaries ? t("s.from", { p: euro().format(price) }) : euro().format(price)}</span>${stockHtml(l)}</div>
@@ -398,7 +411,7 @@ async function openSortiment(m) {
           </div>
         </div>`;
       }).join("") : `<div class="empty"><strong>${t("s.empty")}</strong></div>`}
-      <p class="fine">${live ? t("s.fineLive") : t("s.fine")}</p>
+      <p class="fine">${live ? t("s.fineLive") : t("s.fine")} ${photoCredit()}</p>
     `;
   };
 
@@ -411,6 +424,16 @@ async function openSortiment(m) {
     <div class="m-body" id="s-body">${body()}</div>
   `);
   const bind = () => {
+    card.querySelectorAll("[data-view]").forEach((b) => b.addEventListener("click", () => {
+      mode = b.dataset.view; $("#s-body").innerHTML = body(); $("#s-body").scrollTop = 0; bind();
+    }));
+    card.querySelectorAll(".vm-slot").forEach((b) => b.addEventListener("click", () => {
+      const e = layout[+b.dataset.e];
+      card.querySelectorAll(".vm-slot").forEach((x) => x.setAttribute("aria-pressed", String(x.dataset.e === b.dataset.e)));
+      $("#vm-info").innerHTML = `<div class="vi-pic">${productPicture(e.name)}</div>
+        <div><div class="p-name">${esc(e.name)}</div><div class="p-size">${esc([slotText(e.slots), e.size].filter(Boolean).join(" · "))}</div></div>
+        <div class="vi-price">${euro().format(e.price)}${stockHtml(e)}</div>`;
+    }));
     card.querySelectorAll("[data-g]").forEach((b) => b.addEventListener("click", () => {
       active = b.dataset.g; $("#s-body").innerHTML = body(); bind();
     }));
